@@ -41,6 +41,10 @@ import {
   Sparkles,
   Asterisk,
   Hexagon,
+  MessagesSquare,
+  Mic,
+  MicOff,
+  Send,
 } from "lucide-react";
 import "./app.css";
 
@@ -54,6 +58,7 @@ const pages = [
   ["接入指南", Plug],
   ["账号与自动化", SlidersHorizontal],
   ["项目资料", FolderOpen],
+  ["TL 对话", MessagesSquare],
 ];
 const states = {
   todo: "待处理",
@@ -711,6 +716,440 @@ function ProjectLibrary({
   );
 }
 
+const Recognition =
+  typeof window !== "undefined" &&
+  (window.SpeechRecognition || window.webkitSpeechRecognition);
+const speechErrors = {
+  "not-allowed": "麦克风权限被拒绝，请在浏览器或系统设置中允许 AgentDesk 使用麦克风",
+  "service-not-allowed": "当前环境不允许语音识别，请改用 Chrome、Edge 或 Safari",
+  "audio-capture": "未检测到可用的麦克风",
+  network: "语音识别服务暂不可用，请检查网络后重试",
+  "language-not-supported": "语音识别不支持当前语言",
+};
+// Speech goes to the browser's own recognition service. Text is only inserted
+// into the composer and is sent after the owner reviews it.
+function useDictation(insert, fail) {
+  const [listening, setListening] = useState(false),
+    [interim, setInterim] = useState("");
+  const recognizer = useRef(null);
+  useEffect(() => () => recognizer.current?.abort(), []);
+  function stop() {
+    recognizer.current?.stop();
+  }
+  function toggle() {
+    if (recognizer.current) return stop();
+    const r = new Recognition();
+    r.lang = "zh-CN";
+    r.continuous = true;
+    r.interimResults = true;
+    r.onresult = (e) => {
+      let pending = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const text = e.results[i][0].transcript;
+        if (e.results[i].isFinal) insert(text);
+        else pending += text;
+      }
+      setInterim(pending);
+    };
+    r.onerror = (e) => {
+      if (e.error !== "no-speech" && e.error !== "aborted")
+        fail(speechErrors[e.error] || "语音识别中断，请重试");
+    };
+    r.onend = () => {
+      recognizer.current = null;
+      setListening(false);
+      setInterim("");
+    };
+    recognizer.current = r;
+    try {
+      r.start();
+      setListening(true);
+    } catch {
+      recognizer.current = null;
+      fail("无法启动语音识别，请重试");
+    }
+  }
+  return { supported: !!Recognition, listening, interim, toggle, stop };
+}
+
+const quickAsks = ["汇报一下当前进度", "有哪些事项需要我决定？", "今天完成了哪些工作？"];
+
+function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setMode }) {
+  const lead = agents.find((a) => a.id === "tl") || { id: "tl", name: "Tech Leader" };
+  const [text, setText] = useState(""),
+    [title, setTitle] = useState(""),
+    [implement, setImplement] = useState(false),
+    [requirement, setRequirement] = useState(requirementId),
+    [problem, setProblem] = useState(""),
+    [clearing, setClearing] = useState(false);
+  const thread = useRef(),
+    box = useRef();
+  const automation = p.automation;
+  const level = automation?.level || 0;
+  const enabled = level > 0 && !automation.paused;
+  const leadReady = !!activeRoute(lead);
+  const teamReady = leadReady && agents.some((a) => a.id !== "tl" && activeRoute(a));
+  const waiting = chat.some((m) => m.state === "pending");
+  const dictation = useDictation(
+    (spoken) =>
+      setText((old) => {
+        const next = (old && !/\s$/.test(old) ? old + " " : old) + spoken.trim();
+        return next.slice(0, 4000);
+      }),
+    setProblem
+  );
+  const requesting = mode === "requirement";
+  const last = chat.at(-1);
+  useEffect(() => {
+    const el = thread.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [chat.length, last?.id, last?.state]);
+  useEffect(() => {
+    box.current?.focus();
+  }, [mode]);
+  useEffect(() => {
+    if (!waiting) return;
+    const poll = setInterval(() => !document.hidden && run(), 1000);
+    return () => clearInterval(poll);
+  }, [waiting]);
+
+  async function send(message = text) {
+    const body = message.trim();
+    if (!body) return;
+    dictation.stop();
+    setProblem("");
+    if (body.length > 2000) return setProblem("单条消息最多 2000 字，请拆分发送");
+    if (await run("sendChat", { text: body })) {
+      if (message === text) setText("");
+    }
+  }
+  async function submit() {
+    const body = text.trim();
+    dictation.stop();
+    setProblem("");
+    if (!body && !title.trim()) return setProblem("请描述需求内容");
+    const firstLine = body.split("\n")[0].trim();
+    const heading = (
+      title.trim() || (firstLine.length > 60 ? firstLine.slice(0, 60) + "…" : firstLine)
+    ).replace(/\s+/g, " ");
+    if (await run("submitRequirement", {
+      id: requirement,
+      chat: true,
+      implement: enabled && implement,
+      title: heading,
+      description: title.trim() || firstLine !== body ? body : "",
+    })) {
+      setText("");
+      setTitle("");
+      setImplement(false);
+      setRequirement(requirementId());
+      setMode("chat");
+    }
+  }
+  function keydown(e) {
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+    if (requesting && !(e.metaKey || e.ctrlKey)) return;
+    e.preventDefault();
+    if (busy) return;
+    requesting ? teamReady && submit() : leadReady && !waiting && send();
+  }
+  function adopt(proposal) {
+    setMode("requirement");
+    setTitle(proposal.title);
+    setText(proposal.description || proposal.title);
+    setImplement(false);
+  }
+  async function clear() {
+    if (!clearing) return setClearing(true);
+    setClearing(false);
+    await run("clearChat");
+  }
+
+  function bubble(m, index) {
+    if (m.kind === "requirement") {
+      const task = tasks.find((t) => t.id === m.ref);
+      const note =
+        task && ["review", "blocked", "failed", "done"].includes(task.status)
+          ? task.result || task.events.at(-1)?.message
+          : task?.events.at(-1)?.message;
+      return (
+        <div key={m.id} className="chat-row mine">
+          <button
+            className="chat-card"
+            disabled={!task}
+            onClick={() => task && show(task)}
+          >
+            <span className="flex">
+              <small>
+                <Sparkles />
+                已提交需求 · {time(m.at)}
+              </small>
+              {task ? <Status s={task.status} /> : <small>工单不可用</small>}
+            </span>
+            <b>{m.text}</b>
+            {note && <p>{note}</p>}
+            {task && (
+              <span className="link">
+                {task.status === "review"
+                  ? "查看交付并验收"
+                  : task.status === "blocked"
+                    ? "回答负责人的问题"
+                    : "查看详情"}
+                <ArrowRight />
+              </span>
+            )}
+          </button>
+        </div>
+      );
+    }
+    if (m.role === "user")
+      return (
+        <div key={m.id} className="chat-row mine">
+          <div className="chat-bubble">
+            <div className="chat-text">{m.text}</div>
+            <time>{stamp(m.at)}</time>
+          </div>
+        </div>
+      );
+    const question = chat
+      .slice(0, index)
+      .findLast((x) => x.role === "user" && x.kind === "message");
+    return (
+      <div key={m.id} className="chat-row">
+        <Avatar agent={lead} />
+        <div className={"chat-bubble lead " + m.state}>
+          <small>{lead.name}</small>
+          {m.state === "pending" ? (
+            <span className="chat-typing" role="status">
+              <Loader />
+              正在查看项目记录并回复…
+            </span>
+          ) : (
+            <div className="chat-text">
+              {m.state === "failed" && <TriangleAlert />}
+              {m.text}
+            </div>
+          )}
+          {m.proposal && (
+            <div className="chat-proposal">
+              <small>建议创建需求</small>
+              <b>{m.proposal.title}</b>
+              {m.proposal.description && <p>{m.proposal.description}</p>}
+              <button className="link" onClick={() => adopt(m.proposal)}>
+                填入需求表单，确认后提交 <ArrowRight />
+              </button>
+            </div>
+          )}
+          {m.state === "failed" && question && index === chat.length - 1 && (
+            <button
+              className="link"
+              disabled={busy || !leadReady}
+              onClick={() => send(question.text)}
+            >
+              <RefreshCw />
+              重新发送
+            </button>
+          )}
+          {m.state !== "pending" && <time>{stamp(m.at)}</time>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="chat panel">
+      <div className="chat-head flex">
+        <div className="flex">
+          <Avatar agent={lead} />
+          <div>
+            <b>{lead.name}</b>
+            <small>
+              {leadReady
+                ? lead.provider + " · " + (entryFor(lead)?.model || lead.model)
+                : "未配置派工模型"}
+            </small>
+          </div>
+        </div>
+        {chat.length > 0 && (
+          <button
+            className="link"
+            disabled={busy || waiting}
+            onClick={clear}
+            onBlur={() => setClearing(false)}
+          >
+            {clearing ? "确认清空本机对话？" : "清空对话"}
+          </button>
+        )}
+      </div>
+      <div className="chat-thread" ref={thread} aria-live="polite">
+        {chat.length ? (
+          chat.map(bubble)
+        ) : (
+          <div className="chat-welcome">
+            <MessagesSquare />
+            <h2>和 Tech Leader 对话</h2>
+            <p>
+              询问进度、讨论方案或让负责人汇报工作。需要团队动手时切换到「提需求」，负责人会自动拆分、派工并在这里回报进度。
+            </p>
+            <div className="chat-asks">
+              {quickAsks.map((ask) => (
+                <button
+                  key={ask}
+                  className="btn"
+                  disabled={busy || !leadReady}
+                  onClick={() => send(ask)}
+                >
+                  {ask}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      <form
+        className={"chat-compose" + (requesting ? " requesting" : "")}
+        onSubmit={(e) => {
+          e.preventDefault();
+          requesting ? submit() : send();
+        }}
+      >
+        <div className="flex">
+          <div className="segmented" role="tablist" aria-label="消息类型">
+            {[
+              ["chat", "对话", MessagesSquare],
+              ["requirement", "提需求", Sparkles],
+            ].map(([key, label, Icon]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={mode === key}
+                className={mode === key ? "active" : ""}
+                onClick={() => {
+                  setMode(key);
+                  setProblem("");
+                }}
+              >
+                <Icon />
+                {label}
+              </button>
+            ))}
+          </div>
+          <small>
+            {requesting
+              ? "⌘/Ctrl + Enter 提交"
+              : "Enter 发送 · Shift + Enter 换行"}
+          </small>
+        </div>
+        {requesting && (
+          <input
+            name="title"
+            maxLength={100}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="需求标题（可选，默认取第一句）"
+          />
+        )}
+        <div className={"chat-input" + (dictation.listening ? " listening" : "")}>
+          <textarea
+            ref={box}
+            name="message"
+            rows={requesting ? 4 : 2}
+            maxLength={requesting ? 4000 : 2000}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={keydown}
+            placeholder={
+              dictation.listening
+                ? "正在聆听，请说话…"
+                : requesting
+                  ? "描述使用场景、期望结果和验收条件，也可以点麦克风直接说…"
+                  : "问问进度、讨论方案，或点麦克风直接说…"
+            }
+          />
+          {dictation.interim && <p className="chat-interim">{dictation.interim}</p>}
+          <div className="flex chat-tools">
+            <button
+              type="button"
+              className={"icon mic" + (dictation.listening ? " on" : "")}
+              disabled={!dictation.supported}
+              aria-pressed={dictation.listening}
+              aria-label={dictation.listening ? "停止语音输入" : "语音输入"}
+              title={
+                dictation.supported
+                  ? dictation.listening
+                    ? "停止语音输入"
+                    : "语音输入（由浏览器的语音识别服务转写，发送前可修改）"
+                  : "当前浏览器不支持语音输入，请使用 Chrome、Edge 或 Safari"
+              }
+              onClick={dictation.toggle}
+            >
+              {dictation.listening ? <MicOff /> : <Mic />}
+            </button>
+            {dictation.listening && <span className="chat-rec">正在录音</span>}
+            <button
+              className="btn primary"
+              disabled={
+                busy ||
+                (!text.trim() && !(requesting && title.trim())) ||
+                (requesting ? !teamReady : !leadReady || waiting)
+              }
+            >
+              {requesting ? <Sparkles /> : <Send />}
+              {requesting ? "提交给 Tech Leader" : waiting ? "等待回复" : "发送"}
+            </button>
+          </div>
+        </div>
+        {requesting && (
+          <div className="intake-note" key={JSON.stringify(automation)}>
+            <label className="permission">
+              <input
+                type="checkbox"
+                name="implement"
+                disabled={!enabled}
+                checked={enabled && implement}
+                onChange={(e) => setImplement(e.target.checked)}
+              />
+              全自动执行 · 本次启用项目自动化 L{level}
+              {automation?.paused && "（已暂停）"}
+            </label>
+            <p>
+              {enabled
+                ? "勾选后 Tech Leader 会拆分并派工，可" +
+                  rights(level) +
+                  "。将向模型发送以下文件内容，请确认已获授权。每次提交需单独勾选。"
+                : "未勾选时只生成文本分工与汇总。可在「账号与自动化」中设置权限。"}
+            </p>
+            {enabled && (
+              <p>
+                {automation.files?.join("、") || "未指定上下文文件"}
+                {level >= 2 && " · 可修改范围 " + automation.paths.join("、")}
+              </p>
+            )}
+            <p>
+              需求标题、负责人和阶段可能通过 Git 共享。请只提交脱敏内容，勿填密钥或个人信息。调用模型会消耗额度。
+            </p>
+          </div>
+        )}
+        {!(requesting ? teamReady : leadReady) && (
+          <button className="link" type="button" onClick={() => go(2)}>
+            {requesting
+              ? "请先配置 tl 和至少一位其他成员的派工模型"
+              : "请先配置 Tech Leader 的派工模型"}
+            <ArrowRight />
+          </button>
+        )}
+        {problem && <div role="alert">{problem}</div>}
+        {!requesting && (
+          <p className="chat-privacy">
+            对话只保存在本机，不写入 .agentdesk/。每次回复会把近期对话和工单摘要发送给负责人的模型并消耗额度。
+          </p>
+        )}
+      </form>
+    </div>
+  );
+}
+
 function App() {
   const [data, setData] = useState(null),
     [page, setPage] = useState(0),
@@ -722,7 +1161,8 @@ function App() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [toast, setToast] = useState(""),
-    [synced, setSynced] = useState("");
+    [synced, setSynced] = useState(""),
+    [chatMode, setChatMode] = useState("chat");
   const lock = useRef(false),
     syncFailed = useRef(false),
     seq = useRef(0),
@@ -821,6 +1261,11 @@ function App() {
       setSynced(new Date().toTimeString().slice(0, 8));
       if (writing) {
         setError("");
+        if (["sendChat", "clearChat"].includes(action)) return res;
+        if (action === "submitRequirement" && payload.chat) {
+          notify("已提交给 Tech Leader，进度会在对话中更新");
+          return res;
+        }
         if (
           res.project?.id === p?.id &&
           ["submitRequirement", "retryRequirement"].includes(action)
@@ -844,6 +1289,7 @@ function App() {
                 : "已保存"
           );
       }
+      return res;
     } catch (e) {
       if (request === seq.current) {
         setError(e.message || String(e));
@@ -1686,7 +2132,7 @@ function App() {
         {p && (
           <>
             <div className="sideTitle">工作区</div>
-            {[0, 1, 2, 3, 4, 8].map(nav)}
+            {[0, 9, 1, 2, 3, 4, 8].map(nav)}
             <div className="spacer" />
             {[7, 6, 5].map(nav)}
           </>
@@ -1737,7 +2183,10 @@ function App() {
               </button>
               <button
                 className="btn primary"
-                onClick={() => open("requirement", { id: requirementId() })}
+                onClick={() => {
+                  setChatMode("requirement");
+                  go(9);
+                }}
               >
                 <Sparkles />
                 提需求
@@ -1795,6 +2244,7 @@ function App() {
                           "了解自动派工和外部工具接入。",
                           "管理本机 Claude 登录和当前项目的自动化权限。",
                           "在 .agentdesk/ 中查看使用指南、项目进度和工单记录。",
+                          "和 Tech Leader 交流问题、同步进度，随时提交全自动化需求。",
                         ][page]
                       }
                     </p>
@@ -1822,6 +2272,20 @@ function App() {
                   <div role="alert">
                     <TriangleAlert /> {p.bridge.warning}
                   </div>
+                )}
+                {page === 9 && (
+                  <Chat
+                    project={p}
+                    chat={data.chat || []}
+                    tasks={tasks}
+                    agents={agents}
+                    busy={busy}
+                    run={run}
+                    show={show}
+                    go={go}
+                    mode={chatMode}
+                    setMode={setChatMode}
+                  />
                 )}
                 {page === 8 && (
                   <ProjectLibrary

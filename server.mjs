@@ -20,6 +20,8 @@ const actions = new Set([
   "addTask",
   "updateTask",
   "accountStatus",
+  "sendChat",
+  "clearChat",
 ]);
 const files = new Map([
   ["/", ["dist/index.html", "text/html"]],

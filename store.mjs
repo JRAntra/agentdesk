@@ -12,6 +12,15 @@ import { validate, policyFor } from "./policy.mjs";
 import { kick as startWorker } from "./worker.mjs";
 import { initQueue, attachRequirements, enqueue, kickFailed } from "./queue.mjs";
 import { sensitive } from "./events.mjs";
+import {
+  initChat,
+  chatFor,
+  sendChat,
+  noteRequirement,
+  clearChat,
+  kickChat,
+  finishChat,
+} from "./chat.mjs";
 import { resolveRoute, routingKey } from "./catalog.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -96,6 +105,7 @@ export function connect() {
       CREATE TABLE IF NOT EXISTS changes(project TEXT, task TEXT, data TEXT);
       CREATE INDEX IF NOT EXISTS by_project ON changes(project);`);
     initQueue(db);
+    initChat(db);
     let root;
     if (process.env.AGENT_DESK_SAMPLE_ROOT) {
       try {
@@ -336,7 +346,7 @@ function execute(db, action, payload, dispatch) {
   if (action === "addProject") projectId = addProject(db, payload);
   const projects = db.prepare("SELECT id,name,path FROM projects ORDER BY rowid").all();
   if (action === "snapshot" && projectId == null) {
-    if (!projects.length) return { projects, project: null, tasks: [] };
+    if (!projects.length) return { projects, project: null, tasks: [], chat: [] };
     projectId = projects[0].id;
   }
   const selected = projects.find((p) => p.id === projectId);
@@ -502,8 +512,16 @@ function execute(db, action, payload, dispatch) {
         payload,
         action === "retryRequirement"
       );
+      if (dispatch.id && action === "submitRequirement" && payload.chat === true)
+        noteRequirement(db, projectId, dispatch.id, payload.title.trim());
       break;
     }
+    case "sendChat":
+      dispatch.chat = sendChat(db, selected, payload);
+      break;
+    case "clearChat":
+      clearChat(db, projectId);
+      break;
     case "addTask":
     case "updateTask": {
       const editing = action === "updateTask";
@@ -576,10 +594,11 @@ function execute(db, action, payload, dispatch) {
     projects,
     project: { ...selected, agents, bridge, automation: policyFor(db, projectId) },
     tasks,
+    chat: chatFor(db, projectId),
   };
 }
 
-export async function apply(action, payload = {}, { kick } = {}) {
+export async function apply(action, payload = {}, { kick, chat } = {}) {
   if (action === "accountStatus") return accountStatus();
   if (action === "loginAccount") return loginAccount(payload.account);
   if (action === "pending") {
@@ -609,6 +628,17 @@ export async function apply(action, payload = {}, { kick } = {}) {
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
+  }
+  if (dispatch.chat) {
+    const projectId = result.project.id;
+    try {
+      (chat ?? kickChat)(projectId, dispatch.chat);
+    } catch {
+      finishChat(projectId, dispatch.chat, {
+        error: "无法启动对话进程，请检查安装后重试",
+      });
+      return apply("snapshot", { projectId });
+    }
   }
   if (dispatch.id) {
     const projectId = result.project.id;

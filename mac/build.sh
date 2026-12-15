@@ -22,7 +22,7 @@ for asset in index.html app.js app.css; do
         exit 1
     fi
 done
-modules=(store.mjs roles.mjs events.mjs effort.mjs catalog.mjs routes.mjs dispatch.mjs desktop.mjs queue.mjs worker.mjs policy.mjs delivery.mjs accounts.mjs executor.mjs bridge.mjs privacy.mjs mcp.mjs bridge-cli.mjs)
+modules=(store.mjs roles.mjs events.mjs effort.mjs catalog.mjs routes.mjs dispatch.mjs desktop.mjs queue.mjs worker.mjs policy.mjs delivery.mjs accounts.mjs executor.mjs bridge.mjs privacy.mjs mcp.mjs bridge-cli.mjs chat.mjs)
 for module in "${modules[@]}"; do
     if [[ ! -f "$desk_dir/$module" ]]; then
         printf 'Missing store module: %s\n' "$desk_dir/$module" >&2
@@ -54,6 +54,8 @@ plutil -insert CFBundleShortVersionString -string 2.1 "$plist"
 plutil -insert LSMinimumSystemVersion -string 11.0 "$plist"
 plutil -insert NSHighResolutionCapable -bool YES "$plist"
 plutil -insert NSAppleEventsUsageDescription -string "Open Terminal to sign in to the selected Claude Code account." "$plist"
+plutil -insert NSMicrophoneUsageDescription -string "Dictate messages to the project Tech Leader." "$plist"
+plutil -insert NSSpeechRecognitionUsageDescription -string "Convert your dictated messages to text before you send them." "$plist"
 if [[ -f "$dist/AgentDesk.icns" ]]; then
     cp "$dist/AgentDesk.icns" "$contents/Resources/AgentDesk.icns"
 else

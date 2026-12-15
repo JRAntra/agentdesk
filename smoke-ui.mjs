@@ -24,6 +24,7 @@ try {
   const { readRoute } = await import("./routes.mjs");
   const { apply } = await import("./store.mjs");
   const { reportEvent } = await import("./events.mjs");
+  const { finishChat } = await import("./chat.mjs");
   const errors = [];
   browser = await chromium.launch({ channel: "chrome", headless: true });
   const page = await browser.newPage({
@@ -46,7 +47,18 @@ try {
       copied = payload.text;
       return true;
     }
-    return await apply(action, payload, { kick: () => {} });
+    return await apply(action, payload, {
+      kick: () => {},
+      chat: (projectId, id) =>
+        setTimeout(
+          () =>
+            finishChat(projectId, id, {
+              text: "目前有一项需求待验收。",
+              proposal: { title: "日报支持导出", description: "导出当日日报" },
+            }),
+          100
+        ),
+    });
   });
   await page.goto(new URL("./dist/index.html", import.meta.url).href);
   const click = (name, scope = page) =>
@@ -159,7 +171,6 @@ try {
   assert.equal(readRoute(root, "ux").model, "gemini-4-hydrogen-xhigh");
   await click("提需求");
   assert.ok(await input("implement").isDisabled());
-  await click("取消");
   await click("账号与自动化");
   await page.getByText("已登录", { exact: true }).waitFor();
   await page.getByText("未登录", { exact: true }).waitFor();
@@ -178,7 +189,7 @@ try {
   await page.getByText(/已保存 · L3.*已暂停/).waitFor();
   await click("提需求");
   assert.ok(await input("implement").isDisabled());
-  await click("取消");
+  await click("账号与自动化");
   await page.getByLabel(/暂停项目自动化/).uncheck();
   await input("confirmed").check();
   await click("保存自动化设置");
@@ -281,9 +292,18 @@ try {
   await click("Sample");
   await page.getByRole("heading", { name: "Sample" }).waitFor();
   await page.setViewportSize({ width: 1300, height: 850 });
+  await click("TL 对话");
+  await click("汇报一下当前进度");
+  await page.getByText("目前有一项需求待验收。", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /填入需求表单/ }).click();
+  assert.equal(await input("title").inputValue(), "日报支持导出");
+  await page.getByRole("tab", { name: "对话" }).click();
+  await input("message").fill("");
+  assert.ok(await page.getByRole("button", { name: "发送" }).isDisabled());
+  await shot("AgentDesk-chat");
   await click("提需求");
   await input("title").fill("在项目日报中按成员筛选");
-  await input("description").fill(
+  await input("message").fill(
     "我想查看一位成员当天的交付和待确认事项。打开日报时默认显示全员，切换成员后只显示该成员的工作。"
   );
   assert.ok(!(await input("implement").isChecked()));
@@ -291,10 +311,11 @@ try {
   await shot("AgentDesk-intake");
   await click("提交给 Tech Leader");
   await page
-    .locator("dialog")
+    .locator(".chat-card")
     .getByText("已提交，等待技术负责人接单")
     .first()
     .waitFor();
+  assert.equal(await page.locator('[name="implement"]').count(), 0);
   assert.equal(
     (await apply("snapshot", { projectId: snap.project.id })).tasks.filter(
       (t) => t.isRequirement
