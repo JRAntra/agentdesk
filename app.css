@@ -1823,3 +1823,72 @@ form label.permission {
   display: block;
   color: var(--muted);
 }
+
+/* 添加项目：本机文件夹 / 远端仓库 */
+.add-project .segmented {
+  align-self: flex-start;
+  margin-bottom: 4px;
+}
+.repo-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: #52617e;
+}
+.repo-status svg {
+  width: 14px;
+  height: 14px;
+}
+.repo-status.ok {
+  color: #138260;
+}
+.repo-status.warn {
+  color: #ac6a10;
+}
+.repo-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 228px;
+  overflow: auto;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 400;
+}
+.repo-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.repo-list button:last-child {
+  border-bottom: 0;
+}
+.repo-list button:hover {
+  background: var(--soft);
+}
+.repo-list button.active {
+  background: #eef1ff;
+}
+.repo-list b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+}
+.repo-list small,
+.add-project .muted,
+.repo-list .muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+.repo-list .muted {
+  padding: 8px 12px;
+}

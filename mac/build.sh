@@ -22,7 +22,7 @@ for asset in index.html app.js app.css; do
         exit 1
     fi
 done
-modules=(store.mjs roles.mjs events.mjs effort.mjs catalog.mjs routes.mjs dispatch.mjs desktop.mjs queue.mjs worker.mjs policy.mjs delivery.mjs accounts.mjs login.mjs executor.mjs bridge.mjs privacy.mjs mcp.mjs bridge-cli.mjs chat.mjs setup.mjs)
+modules=(store.mjs roles.mjs events.mjs effort.mjs catalog.mjs routes.mjs dispatch.mjs desktop.mjs queue.mjs worker.mjs policy.mjs delivery.mjs accounts.mjs login.mjs executor.mjs bridge.mjs privacy.mjs mcp.mjs bridge-cli.mjs chat.mjs setup.mjs repos.mjs)
 for module in "${modules[@]}"; do
     if [[ ! -f "$desk_dir/$module" ]]; then
         printf 'Missing store module: %s\n' "$desk_dir/$module" >&2

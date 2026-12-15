@@ -43,6 +43,7 @@ try {
   page.setDefaultTimeout(5500);
   page.on("pageerror", (e) => errors.push(e));
   const setupCalls = [];
+  let cloned;
   let copied = "",
     requestedLogin,
     implementationRequested;
@@ -60,6 +61,22 @@ try {
     }
     if (action === "submitRequirement") implementationRequested = payload.implement;
     if (action === "chooseFolder") return second;
+    // Cloning needs the network. The smoke test checks the request and registers a local folder.
+    if (action === "listRepos")
+      return {
+        gh: true,
+        auth: true,
+        repos: [
+          { name: "acme/shop", url: "https://github.com/acme/shop.git", private: true, description: "商城", updated: "" },
+          { name: "acme/docs", url: "https://github.com/acme/docs.git", private: false, description: "", updated: "" },
+        ],
+      };
+    if (action === "cloneProject") {
+      cloned = payload;
+      const target = join(payload.parent, payload.folder ?? "shop");
+      mkdirSync(target);
+      return await apply("addProject", { path: target, name: payload.name, template: payload.template, projectId: payload.projectId });
+    }
     // 辅助配置 runs local commands and a model. The smoke test answers for them.
     if (action === "setupCheck" || action === "setupAdvise" || action === "setupRun") {
       setupCalls.push({ action, ...payload });
@@ -457,6 +474,26 @@ try {
     1
   );
   assert.equal(implementationRequested, true);
+  // 添加项目 from a remote repository.
+  await click("添加项目");
+  await page.getByRole("tab", { name: "远端仓库" }).click();
+  await page.getByPlaceholder("搜索 2 个仓库").fill("shop");
+  await page.getByRole("option", { name: /acme\/shop/ }).click();
+  assert.equal(await input("url").inputValue(), "https://github.com/acme/shop.git");
+  await input("parent").fill(home);
+  await page.getByText("将克隆到 " + home + "/shop").waitFor();
+  await click("克隆并添加");
+  await page.getByRole("heading", { name: "shop" }).waitFor();
+  assert.deepEqual(
+    [cloned.url, cloned.parent, cloned.folder, cloned.template],
+    ["https://github.com/acme/shop.git", home, undefined, "copy"]
+  );
+  // A local folder shows whether it is a Git repository before it is added.
+  await click("添加项目");
+  await input("path").fill(root);
+  await input("path").blur();
+  await page.getByText(/不是 Git 仓库|Git 仓库 ·/).waitFor();
+  await click("取消");
   assert.deepEqual(errors, []);
   console.log("UI smoke OK");
 } finally {

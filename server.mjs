@@ -27,6 +27,9 @@ const actions = new Set([
   "setupCheck",
   "setupAdvise",
   "setupRun",
+  "inspectFolder",
+  "listRepos",
+  "cloneProject",
 ]);
 const files = new Map([
   ["/", ["dist/index.html", "text/html"]],

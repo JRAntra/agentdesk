@@ -43,6 +43,7 @@ import {
   Asterisk,
   Hexagon,
   MessagesSquare,
+  GitBranch,
   Mic,
   MicOff,
   Send,
@@ -127,6 +128,271 @@ function Empty({ children }) {
       <Inbox size={29} />
       {children}
     </div>
+  );
+}
+// 关联代码库：本机文件夹或远端仓库。远端仓库会先克隆到本机，再按本机文件夹接入。
+const parentOf = (projects) => {
+  const last = projects?.at(-1)?.path;
+  return last ? last.replace(/\/[^/]+\/?$/, "") || "/" : "";
+};
+const repoName = (url) =>
+  (url.trim().replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).pop() || "").replace(
+    /[^\w .-]/g,
+    ""
+  );
+function FolderStatus({ info, use }) {
+  if (!info) return null;
+  if (!info.exists) return <p className="repo-status warn">找不到这个文件夹，请检查路径。</p>;
+  if (!info.git)
+    return (
+      <p className="repo-status warn">
+        不是 Git 仓库。可以添加并用于对话和派工，但仓库自动化（L1 及以上）需要 Git 仓库。
+      </p>
+    );
+  if (!info.root)
+    return (
+      <p className="repo-status warn">
+        这是仓库里的子文件夹，建议接入仓库根目录 {info.top}。{" "}
+        <button type="button" className="link" onClick={() => use(info.top)}>
+          改用根目录
+        </button>
+      </p>
+    );
+  return (
+    <p className="repo-status ok">
+      <GitBranch />
+      Git 仓库 · {info.remote || "没有远端 origin"} · 分支 {info.branch || "（分离 HEAD）"}
+      {info.updated && " · 最近提交 " + info.updated}
+    </p>
+  );
+}
+function AddProject({ run, busy, error, setError, close, current, projects }) {
+  const [mode, setMode] = useState("local"),
+    [path, setPath] = useState(""),
+    [info, setInfo] = useState(null),
+    [list, setList] = useState(null),
+    [filter, setFilter] = useState(""),
+    [url, setUrl] = useState(""),
+    [parent, setParent] = useState(() => parentOf(projects)),
+    [folder, setFolder] = useState("");
+  const native = !window.agentDeskWeb;
+  async function inspect(value) {
+    setInfo(null);
+    if (!value.trim().startsWith("/")) return;
+    try {
+      setInfo(await window.desk("inspectFolder", { path: value.trim() }));
+    } catch {}
+  }
+  function use(value) {
+    setPath(value);
+    inspect(value);
+  }
+  async function pick(set) {
+    try {
+      const chosen = await window.desk("chooseFolder");
+      if (chosen) set(chosen);
+    } catch (e) {
+      setError(e.message || String(e));
+    }
+  }
+  function remote() {
+    setMode("remote");
+    setError("");
+    if (list) return;
+    setList({ loading: true, repos: [] });
+    window.desk("listRepos", {}).then(setList, () => setList({ gh: false, repos: [] }));
+  }
+  const shown = (list?.repos ?? [])
+    .filter((r) => r.name.toLowerCase().includes(filter.trim().toLowerCase()))
+    .slice(0, 50);
+  const name = folder.trim() || repoName(url);
+  function submit(ev) {
+    ev.preventDefault();
+    const values = Object.fromEntries(new FormData(ev.currentTarget));
+    const common = { name: values.name, template: values.template };
+    if (mode === "local") run("addProject", { ...common, path: path.trim() });
+    else
+      run("cloneProject", {
+        ...common,
+        url: url.trim(),
+        parent: parent.trim(),
+        ...(folder.trim() ? { folder: folder.trim() } : {}),
+      });
+  }
+  return (
+    <form onSubmit={submit} className="add-project">
+      <div className="segmented" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "local"}
+          className={mode === "local" ? "active" : ""}
+          onClick={() => {
+            setMode("local");
+            setError("");
+          }}
+        >
+          <FolderOpen />
+          本机文件夹
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "remote"}
+          className={mode === "remote" ? "active" : ""}
+          onClick={remote}
+        >
+          <GitBranch />
+          远端仓库
+        </button>
+      </div>
+      {mode === "local" ? (
+        <label>
+          项目文件夹
+          <div className="flex">
+            <input
+              name="path"
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
+              onBlur={(e) => inspect(e.target.value)}
+              placeholder="输入本机项目绝对路径，如 /Users/me/project"
+              required
+            />
+            {native && (
+              <button type="button" className="btn" onClick={() => pick(use)}>
+                <FolderOpen />
+                选择
+              </button>
+            )}
+          </div>
+          <FolderStatus info={info} use={use} />
+        </label>
+      ) : (
+        <>
+          {list?.auth && (
+            <label>
+              我的 GitHub 仓库
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder={"搜索 " + list.repos.length + " 个仓库"}
+              />
+              <div className="repo-list" role="listbox" aria-label="GitHub 仓库">
+                {shown.map((r) => (
+                  <button
+                    type="button"
+                    role="option"
+                    key={r.name}
+                    aria-selected={url === r.url}
+                    className={url === r.url ? "active" : ""}
+                    onClick={() => {
+                      setUrl(r.url);
+                      setFolder("");
+                    }}
+                  >
+                    <b>
+                      {r.name}
+                      {r.private && <span className="setup-state">私有</span>}
+                    </b>
+                    {r.description && <small>{r.description}</small>}
+                  </button>
+                ))}
+                {!shown.length && <p className="muted">没有匹配的仓库。</p>}
+              </div>
+            </label>
+          )}
+          {list?.loading && <p className="muted">正在读取 GitHub 仓库…</p>}
+          {list && !list.loading && !list.auth && (
+            <p className="muted">
+              {list.gh
+                ? "GitHub CLI 未登录。登录后可直接从列表选择仓库（可用「辅助配置」代为登录），也可以粘贴地址。"
+                : "安装并登录 GitHub CLI 后可直接从列表选择仓库，也可以粘贴地址。"}
+            </p>
+          )}
+          <label>
+            仓库地址
+            <input
+              name="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://github.com/owner/repo.git 或 git@github.com:owner/repo.git"
+              required
+            />
+          </label>
+          <div className="twocol">
+            <label>
+              保存到
+              <div className="flex">
+                <input
+                  name="parent"
+                  value={parent}
+                  onChange={(e) => setParent(e.target.value)}
+                  placeholder="/Users/me/Projects"
+                  required
+                />
+                {native && (
+                  <button type="button" className="btn" onClick={() => pick(setParent)}>
+                    <FolderOpen />
+                    选择
+                  </button>
+                )}
+              </div>
+            </label>
+            <label>
+              文件夹名
+              <input
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+                placeholder={repoName(url) || "默认使用仓库名"}
+              />
+            </label>
+          </div>
+          {parent.trim() && name && (
+            <p className="repo-status">
+              将克隆到 {parent.trim().replace(/\/$/, "")}/{name}
+              ，只拉取代码，不运行仓库中的脚本或钩子。私有仓库使用 GitHub CLI 的登录。
+            </p>
+          )}
+        </>
+      )}
+      <label>
+        项目名称
+        <input name="name" maxLength="120" placeholder="可选，留空使用文件夹名" />
+      </label>
+      <label>
+        团队配置
+        <select name="template">
+          {current && <option value="copy">复制「{current.name}」的团队</option>}
+          <option value="default">标准团队 · {defaultAgents.length} 个角色</option>
+          <option value="empty">空白团队</option>
+        </select>
+      </label>
+      <p>
+        添加时会读取文件夹中的 .agentdesk/，沿用已有项目名称并导入资料与工单；没有时会初始化
+        .agentdesk/。导入不会执行工单。团队配置用于本机，账号和自动化权限不会随项目导入。
+      </p>
+      {error && <div role="alert">{error}</div>}
+      <footer>
+        <button type="button" className="btn" onClick={close}>
+          取消
+        </button>
+        <button className="btn primary" disabled={busy}>
+          {mode === "local" ? "添加项目" : busy ? "正在克隆…" : "克隆并添加"}
+        </button>
+      </footer>
+    </form>
+  );
+}
+function RepoInfo({ path }) {
+  const [info, setInfo] = useState(null);
+  useEffect(() => {
+    window.desk("inspectFolder", { path }).then(setInfo, () => setInfo({ exists: false }));
+  }, [path]);
+  return (
+    <label>
+      关联代码库
+      {info ? <FolderStatus info={info} use={() => {}} /> : <p className="muted">正在读取…</p>}
+    </label>
   );
 }
 function Dialog({ title, close, children, notice }) {
@@ -2541,25 +2807,27 @@ function App() {
     if (type === "requirement") return requirementDialog(t);
     if (type === "task" && (t.isRequirement || t.parentId))
       return requirementDialog(t, active || t);
-    const project = type === "project",
-      edit = type === "agent",
+    if (type === "project")
+      return (
+        <Dialog title="添加项目" close={close} notice={toast}>
+          <AddProject
+            run={run}
+            busy={busy}
+            error={error}
+            setError={setError}
+            close={close}
+            current={p}
+            projects={projects}
+          />
+        </Dialog>
+      );
+    const edit = type === "agent",
       task = type === "task";
-    const [title, action] = project
-      ? ["添加项目", "addProject"]
-      : edit
+    const [title, action] = edit
         ? [t.id ? "编辑成员" : "添加成员", "saveAgent"]
         : task
           ? ["任务详情", "updateTask"]
           : ["新建任务", "addTask"];
-    async function choose(ev) {
-      const form = ev.currentTarget.form;
-      try {
-        const path = await window.desk("chooseFolder");
-        if (path) form.elements.path.value = path;
-      } catch (e) {
-        setError(String(e));
-      }
-    }
     function submit(ev) {
       ev.preventDefault();
       const values = Object.fromEntries(new FormData(ev.currentTarget));
@@ -2581,45 +2849,7 @@ function App() {
     return (
       <Dialog title={title} close={close} notice={toast}>
         <form onSubmit={submit}>
-          {project ? (
-            <>
-              <label>
-                项目目录
-                <div className="flex">
-                  <input
-                    name="path"
-                    placeholder="输入本机项目绝对路径，如 /Users/me/project"
-                    required
-                  />
-                  {!window.agentDeskWeb && (
-                    <button type="button" className="btn" onClick={choose}>
-                      <FolderOpen />
-                      选择
-                    </button>
-                  )}
-                </div>
-              </label>
-              <label>
-                项目名称
-                <input name="name" maxLength="120" placeholder="可选，留空使用目录名" />
-              </label>
-              <label>
-                团队配置
-                <select name="template">
-                  {p && <option value="copy">复制「{p.name}」的团队</option>}
-                  <option value="default">
-                    标准团队 · {defaultAgents.length} 个角色
-                  </option>
-                  <option value="empty">空白团队</option>
-                </select>
-              </label>
-              <p>
-                添加时会读取目录中的 .agentdesk/，沿用已有项目名称并导入资料与工单。
-                如果没有资料，将在该目录初始化 .agentdesk/。导入不会执行工单。
-                团队配置用于本机，账号和自动化权限不会随项目导入。
-              </p>
-            </>
-          ) : edit ? (
+          {edit ? (
             <>
               <div className="twocol">
                 <label>
@@ -2777,9 +3007,7 @@ function App() {
               className="btn primary"
               disabled={busy || (task && active?.updatedAt !== t.updatedAt)}
             >
-              {project
-                ? "添加项目"
-                : task
+              {task
                   ? "保存更新"
                   : edit
                     ? "保存并同步"
@@ -3196,6 +3424,7 @@ function App() {
                       项目目录
                       <input readOnly value={p.path} />
                     </label>
+                    <RepoInfo path={p.path} />
                     <label>
                       本机项目 ID
                       <input readOnly value={p.id} />

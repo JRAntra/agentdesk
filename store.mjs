@@ -19,6 +19,7 @@ import { kick as startWorker } from "./worker.mjs";
 import { initQueue, attachRequirements, enqueue, kickFailed } from "./queue.mjs";
 import { sensitive, projectId as identify } from "./events.mjs";
 import { advise, check as checkSetup, runStep } from "./setup.mjs";
+import { cloneRepo, inspectFolder, listRepos } from "./repos.mjs";
 import {
   initChat,
   chatFor,
@@ -39,6 +40,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -624,6 +626,23 @@ function setupTarget(payload) {
 }
 
 export async function apply(action, payload = {}, { kick, chat } = {}) {
+  if (action === "inspectFolder") return inspectFolder(payload.path);
+  if (action === "listRepos") return listRepos();
+  if (action === "cloneProject") {
+    const path = await cloneRepo(payload);
+    try {
+      return await apply("addProject", {
+        path,
+        name: payload.name,
+        template: payload.template,
+        projectId: payload.projectId,
+      });
+    } catch (error) {
+      // The folder was created by this clone a moment ago. Do not leave it half-registered.
+      await rm(path, { recursive: true, force: true });
+      throw error;
+    }
+  }
   if (action === "setupCheck") {
     const { project, level } = setupTarget(payload);
     return checkSetup(project, level);
@@ -712,8 +731,8 @@ export async function serve() {
     try {
       const request = JSON.parse(line);
       id = request.id ?? null;
-      // 辅助配置 may wait minutes for a model or docker pull. Do not hold the queue.
-      if (/^setup[A-Z]/.test(request.action)) {
+      // 辅助配置 and cloning may take minutes. Do not hold the queue.
+      if (/^(setup[A-Z]|cloneProject$|listRepos$|inspectFolder$)/.test(request.action)) {
         const reply = id;
         apply(request.action, request.payload).then(
           (result) => console.log(JSON.stringify({ id: reply, result })),
