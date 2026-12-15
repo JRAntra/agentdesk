@@ -610,7 +610,7 @@ function setupSteps(level, draft, agents) {
     {
       min: 3,
       title: "安装并启动 Docker",
-      body: "测试在禁网的临时容器中运行，不会临时下载依赖。有依赖的项目需准备预置 /opt/deps/node_modules 的镜像，并用 AGENT_DESK_TEST_IMAGE 指定（见 README 第 4 节）。",
+      body: "测试在禁网的临时容器中运行，不会临时下载依赖。有依赖的项目可以用上方「辅助配置」自动构建本项目专用的依赖镜像。",
       code: "docker info\ndocker pull node:22-bookworm-slim",
     },
     {
@@ -775,6 +775,7 @@ function SetupAssistant({ projectId, initial, run, onTeam, onClose }) {
       paths: values.paths,
       files: values.files,
       test: target >= 3 ? values.test : "",
+      image: target >= 3 ? values.image || "" : "",
       repo: target >= 4 ? values.repo : "",
       base: target >= 4 ? values.base : "main",
       workflow: target >= 5 ? values.workflow : "",
@@ -911,6 +912,15 @@ function SetupAssistant({ projectId, initial, run, onTeam, onClose }) {
                 {values.test ? "npm run " + values.test : "（未选出）"}
                 {advice.reasons.test && <small>{advice.reasons.test}</small>}
               </dd>
+              {values.image && (
+                <>
+                  <dt>测试镜像</dt>
+                  <dd>
+                    {values.image}
+                    <small>本项目专用，已预装依赖。</small>
+                  </dd>
+                </>
+              )}
             </>
           )}
           {target >= 4 && (
@@ -1044,6 +1054,8 @@ const Automation = React.memo(
         files: lineList(form.get("files")),
       };
       for (const [name] of automationFields) automation[name] = form.get(name).trim();
+      // The dependency image is built by 辅助配置 and has no form field. Keep it.
+      automation.image = saved?.image || "";
       run("saveAutomation", { automation, confirmed: active && confirmed });
     }
     return (

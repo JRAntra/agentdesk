@@ -15,7 +15,7 @@ import { check, within } from "./policy.mjs";
 import { deliver } from "./delivery.mjs";
 
 const run = promisify(execFile);
-const image = process.env.AGENT_DESK_TEST_IMAGE || "node:22-bookworm-slim";
+const defaultImage = process.env.AGENT_DESK_TEST_IMAGE || "node:22-bookworm-slim";
 export const toolPath = [
   process.env.PATH,
   "/usr/local/bin",
@@ -59,7 +59,8 @@ async function git(cwd, signal, ...args) {
   }
 }
 
-export async function testInDocker(cwd, test, signal) {
+// A project image saved by 辅助配置 wins over the machine-wide default.
+export async function testInDocker(cwd, test, signal, image = defaultImage) {
   check(
     /^[\w][\w.:-]{0,70}$/.test(test) &&
       !cwd.includes(",") &&
@@ -321,7 +322,12 @@ export async function executeJob(
     if (level >= 3) {
       progress("隔离容器运行 npm run " + policy.test);
       guard();
-      const ok = await (deps.test ?? testInDocker)(cwd, policy.test, signal);
+      const ok = await (deps.test ?? testInDocker)(
+        cwd,
+        policy.test,
+        signal,
+        policy.image || defaultImage
+      );
       if (!ok) {
         feedback =
           "测试未通过，请核对逻辑和测试。原始日志不保留，不会发给模型。";

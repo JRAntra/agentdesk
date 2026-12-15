@@ -79,7 +79,16 @@ try {
         summary: "还需要启动 Docker，其余已就绪。",
         explain: { docker: "测试要在容器里运行，所以需要 Docker。" },
         reasons: { files: "与登录页最相关" },
-        values: { paths: ["src"], files: ["src/index.js", "src/login.js"], test: "test", repo: "", base: "main", workflow: "", verifyUrl: "" },
+        values: {
+          paths: ["src"],
+          files: ["src/index.js", "src/login.js"],
+          test: "test",
+          image: "agentdesk-test/" + payload.projectId + ":0123456789ab",
+          repo: "",
+          base: "main",
+          workflow: "",
+          verifyUrl: "",
+        },
         issues: [],
       };
     }
@@ -318,6 +327,7 @@ try {
   );
   const assisted = (await apply("snapshot")).project.automation;
   assert.deepEqual([assisted.level, assisted.files, assisted.test], [3, ["src/index.js", "src/login.js"], "test"]);
+  assert.match(assisted.image, /^agentdesk-test\/[a-f0-9]{20}:0123456789ab$/);
   await click("添加项目");
   await click("选择");
   await click("添加项目", page.locator("dialog"));

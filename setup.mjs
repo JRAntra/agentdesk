@@ -5,14 +5,16 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { delegate } from "./dispatch.mjs";
-import { sensitive } from "./events.mjs";
+import { sensitive, projectId as identify } from "./events.mjs";
 import { toolPath } from "./executor.mjs";
 import { safePath } from "./policy.mjs";
 import { routesFor } from "./routes.mjs";
 
-export const testImage = process.env.AGENT_DESK_TEST_IMAGE || "node:22-bookworm-slim";
+const baseImage = "node:22-bookworm-slim";
+export const testImage = process.env.AGENT_DESK_TEST_IMAGE || baseImage;
+const lockfiles = ["package-lock.json", "npm-shrinkwrap.json"];
 const repoPattern = /^[\w-]+\/[\w-][\w.-]*$/;
 const production = /prod|(?:^|[./_-])prd(?:[./_-]|$)/i;
 const contextBudget = 20000;
@@ -121,6 +123,19 @@ async function gitFacts(path) {
     ...pkg?.dependencies,
     ...pkg?.devDependencies,
   }).length;
+  facts.workspaces = !!pkg?.workspaces;
+  facts.lockfile = "";
+  for (const name of lockfiles) {
+    const lock = await git("show", "HEAD:" + name);
+    if (!lock.ok) continue;
+    facts.lockfile = name;
+    // Names the test image after the committed dependency files, so a change shows up as stale.
+    facts.depsHash = createHash("sha256")
+      .update(manifest.out + "\0" + name + "\0" + lock.out)
+      .digest("hex")
+      .slice(0, 12);
+    break;
+  }
   for (const file of workflows.slice(0, 20)) {
     const body = await git("show", "HEAD:" + file);
     if (body.ok) facts.workflows.push(readWorkflow(file.split("/").pop(), body.out));
@@ -208,6 +223,11 @@ export async function probe(path) {
     gh: { installed: !gh.missing, auth: auth.ok, brew: brew.ok },
     mac: process.platform === "darwin",
   };
+  if (git.depsHash && facts.docker.running) {
+    const name = "agentdesk-test/" + identify(path) + ":" + git.depsHash;
+    const found = await cmd("docker", ["image", "inspect", name], { timeout: 15000 });
+    facts.docker.project = { name, present: found.ok };
+  }
   if (git.repo && facts.gh.auth) facts.github = await githubFacts(git.repo);
   return facts;
 }
@@ -279,14 +299,44 @@ export function plan(level, f) {
       step(
         "script",
         "测试脚本",
-        names.length > 0 && (!g.dependencies || d.custom),
-        !names.length
-          ? "package.json 里没有可运行的脚本。请让维护者添加一个测试脚本（例如 test）。"
-          : g.dependencies && !d.custom
-            ? "项目有依赖，默认镜像不包含它们，测试可能失败。需要维护者准备预装依赖的镜像（见 README 第 4 节）。"
-            : "可用脚本：" + names.slice(0, 8).join("、")
+        names.length > 0,
+        names.length
+          ? "可用脚本：" + names.slice(0, 8).join("、")
+          : "package.json 里没有可运行的脚本。请让维护者添加一个测试脚本（例如 test）。"
       )
     );
+    if (g.dependencies) {
+      const own = d.project;
+      let ok = false,
+        detail,
+        build = {};
+      if (d.custom) {
+        ok = true;
+        detail = "使用本机指定的测试镜像 " + testImage + "。";
+      } else if (g.workspaces)
+        detail =
+          "这是一个包含多个子包的 monorepo，依赖镜像暂时无法自动构建。需要维护者准备测试镜像（见 README 第 4 节）。";
+      else if (!g.lockfile)
+        detail =
+          "项目有 " + g.dependencies + " 个依赖，但仓库里没有 package-lock.json，无法确定依赖版本。请让维护者提交 package-lock.json 后重新检查。";
+      else if (!own)
+        detail = "项目有 " + g.dependencies + " 个依赖，需要先完成上面的 Docker 步骤，才能构建依赖镜像。";
+      else if (own.present) {
+        ok = true;
+        detail = "依赖镜像已就绪，与当前 " + g.lockfile + " 一致。";
+      } else {
+        detail =
+          "项目有 " + g.dependencies + " 个依赖，测试容器不能联网下载它们，需要一个预装依赖的镜像。";
+        build = {
+          action: "buildImage",
+          does:
+            "根据仓库中已提交的 package.json 和 " +
+            g.lockfile +
+            " 构建本项目专用的测试镜像（npm ci，不运行安装脚本）。会联网下载依赖，通常需要 1 到 5 分钟。依赖变化后需要重新构建。",
+        };
+      }
+      steps.push(step("deps", "准备依赖镜像", ok, detail, build));
+    }
   }
   if (level >= 4) {
     const gh = f.gh;
@@ -469,9 +519,14 @@ export function vet(level, facts, raw) {
   }
   if (!values.paths.length || !values.files.length)
     issues.push("没有得到可用的目录和文件，请补充想让团队处理的范围后重试。");
+  values.image = "";
   if (level >= 3) {
     if (typeof r.test === "string" && Object.hasOwn(g.scripts ?? {}, r.test)) values.test = r.test;
     else issues.push("没有可用的测试脚本。");
+    if (g.dependencies && !facts.docker.custom) {
+      if (facts.docker.project?.present) values.image = facts.docker.project.name;
+      else issues.push("依赖镜像还没有构建，保存后测试可能因缺少依赖而失败。");
+    }
   }
   if (level >= 4) {
     values.repo = g.repo ?? "";
@@ -586,6 +641,41 @@ const actions = {
     const r = await cmd("docker", ["pull", testImage], { timeout: 280000 });
     if (!r.ok) throw new Error("镜像下载失败，请检查网络和 Docker 状态后重试");
   },
+  async buildImage(facts, path) {
+    const own = facts.docker.project;
+    const lock = facts.git.lockfile;
+    if (!own || own.present || !lockfiles.includes(lock)) throw new Error("请重新检查后再构建");
+    const dir = await mkdtemp(join(tmpdir(), "AgentDesk-image-"));
+    try {
+      // Only the committed dependency files go into the build. No source, no uncommitted changes.
+      for (const name of ["package.json", lock]) {
+        const file = await cmd("git", ["show", "HEAD:" + name], { cwd: path });
+        if (!file.ok) throw new Error("无法读取已提交的 " + name);
+        await writeFile(join(dir, name), file.out);
+      }
+      await writeFile(
+        join(dir, "Dockerfile"),
+        [
+          "FROM " + baseImage,
+          "WORKDIR /opt/deps",
+          "COPY package.json " + lock + " ./",
+          "RUN npm ci --ignore-scripts --no-audit --no-fund",
+          "",
+        ].join("\n")
+      );
+      const r = await cmd(
+        "docker",
+        ["build", "-q", "-t", own.name, "--label", "agentdesk.deps=" + facts.git.depsHash, dir],
+        { timeout: 600000 }
+      );
+      if (!r.ok)
+        throw new Error(
+          "依赖安装失败。这类项目可能需要原生编译或安装脚本，需要维护者准备测试镜像（见 README 第 4 节）。"
+        );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
   async installGh() {
     const r = await cmd("brew", ["install", "gh"], { timeout: 280000 });
     if (!r.ok) throw new Error("Homebrew 安装 gh 失败，请改用下载页安装");
@@ -636,7 +726,7 @@ export async function runStep(project, level, id) {
   if (target.state === "ok") return { steps: plan(level, facts), message: "这一步已经完成" };
   if (!target.action || !Object.hasOwn(actions, target.action))
     throw new Error("这一步需要手动完成");
-  await actions[target.action](facts);
+  await actions[target.action](facts, project.path);
   const after = await probe(project.path);
   return { steps: plan(level, after), message: "已执行：" + target.title };
 }

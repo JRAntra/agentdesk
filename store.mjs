@@ -457,6 +457,8 @@ function execute(db, action, payload, dispatch) {
       break;
     case "saveAutomation": {
       const policy = validate(payload.automation, payload.confirmed);
+      if (policy.image && !policy.image.startsWith("agentdesk-test/" + projectId + ":"))
+        throw new Error("测试镜像不属于当前项目，请用「辅助配置」重新构建");
       db.prepare("INSERT OR REPLACE INTO automation VALUES(?,?)").run(
         projectId,
         JSON.stringify(policy)

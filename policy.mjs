@@ -10,7 +10,10 @@ export const defaults = {
   repo: "",
   workflow: "",
   verifyUrl: "",
+  image: "",
 };
+// A project test image built by 辅助配置: agentdesk-test/<project id>:<dependency hash>.
+export const projectImage = /^agentdesk-test\/[a-f0-9]{20}:[a-f0-9]{12}$/;
 export function check(ok, message = "请核对自动化设置") {
   if (!ok) throw Object.assign(new Error(message), { publicReason: message });
 }
@@ -42,7 +45,7 @@ export function validate(data, confirmed) {
       typeof data.paused === "boolean"
   );
   const p = { ...defaults, level, paused: data.paused };
-  for (const key of ["test", "base", "repo", "workflow", "verifyUrl"]) {
+  for (const key of ["test", "base", "repo", "workflow", "verifyUrl", "image"]) {
     const v = data[key] ?? defaults[key];
     check(typeof v === "string" && v.length <= 256 && !sensitive.test(v));
     p[key] = v;
@@ -60,6 +63,7 @@ export function validate(data, confirmed) {
       "仅允许安全的相对路径，排除隐藏文件、凭据和依赖配置"
     );
   }
+  check(!p.image || projectImage.test(p.image), "测试镜像无效，请用「辅助配置」重新构建");
   if (level && !p.paused) {
     check(confirmed === true, "请先确认本次授权");
     check(

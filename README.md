@@ -93,7 +93,7 @@ pwd
 
 添加这个目录。选择 L3，两栏各填 sum.js 和 verify.js，每行一项。测试脚本名填 test。保存后在「提需求」勾选执行，输入「只改 sum.js，让两个数相加得到正确结果，保留 CommonJS 接口，不修改测试」。这会调用真实模型并消耗额度。
 
-有依赖的项目请由维护者准备可信的 Linux 测试镜像，预置 npm、tar、sh 和对应版本的 /opt/deps/node_modules。用环境变量 AGENT_DESK_TEST_IMAGE 指定已安装的本机镜像后启动服务。例如在有可信 package-lock.json 的目标仓库中使用以下独立构建示例。它不适用于所有 monorepo、原生模块和需安装脚本的项目。
+有依赖的项目可以在「账号与自动化」点「辅助配置」，允许后 AgentDesk 会根据已提交的 package.json 和 package-lock.json 构建本项目专用的测试镜像（npm ci --ignore-scripts），并保存进项目设置，测试时自动使用。依赖变化后重新检查会提示重建。不支持 monorepo、需原生编译或安装脚本的项目，也可以手动处理：由维护者准备可信的 Linux 测试镜像，预置 npm、tar、sh 和对应版本的 /opt/deps/node_modules。用环境变量 AGENT_DESK_TEST_IMAGE 指定已安装的本机镜像后启动服务。例如在有可信 package-lock.json 的目标仓库中使用以下独立构建示例。它不适用于所有 monorepo、原生模块和需安装脚本的项目。
 
 ```sh
 docker build -t desk-test:local -f - . <<'DOCKER'

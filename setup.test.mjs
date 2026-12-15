@@ -125,3 +125,37 @@ test("accepts only public https staging addresses", () => {
   for (const bad of ["http://staging.acme.dev", "https://prod.acme.dev", "https://localhost", "https://a.dev/?t=1", "https://u:p@a.dev"])
     assert.equal(validUrl(bad), false, bad);
 });
+
+test("builds a dependency image only when it can work", () => {
+  const deps = (git, docker = {}) =>
+    state(plan(3, facts({ git: { dependencies: 7, lockfile: "package-lock.json", depsHash: "0123456789ab", ...git }, docker })));
+  assert.equal(deps({}, { project: { name: "agentdesk-test/x:0123456789ab", present: false } }).deps, "todo:buildImage");
+  assert.equal(deps({}, { project: { name: "agentdesk-test/x:0123456789ab", present: true } }).deps, "ok");
+  // No lockfile, a monorepo or Docker not ready stays manual.
+  assert.equal(deps({ lockfile: "" }, { project: undefined }).deps, "manual");
+  assert.equal(deps({ workspaces: true }, { project: { name: "n", present: false } }).deps, "manual");
+  assert.equal(deps({}, { running: false, project: undefined }).deps, "manual");
+  // A machine-wide image set by the maintainer is respected.
+  assert.equal(deps({}, { custom: true }).deps, "ok");
+  assert.equal(state(plan(3, facts())).deps, undefined);
+});
+
+test("saves the dependency image only once it exists", () => {
+  const withDeps = (present) =>
+    facts({ git: { dependencies: 7, lockfile: "package-lock.json" }, docker: { project: { name: "agentdesk-test/0123456789abcdef0123:0123456789ab", present } } });
+  const raw = { values: { paths: ["src"], files: ["src/app.js"], test: "test" } };
+  assert.equal(vet(3, withDeps(true), raw).values.image, "agentdesk-test/0123456789abcdef0123:0123456789ab");
+  const missing = vet(3, withDeps(false), raw);
+  assert.equal(missing.values.image, "");
+  assert.equal(missing.issues.length, 1);
+  assert.equal(vet(2, withDeps(true), raw).values.image, "");
+});
+
+test("the policy accepts only AgentDesk-built test images", async () => {
+  const { validate } = await import("./policy.mjs");
+  const base = { level: 0, paused: false };
+  assert.equal(validate({ ...base, image: "agentdesk-test/0123456789abcdef0123:0123456789ab" }).image, "agentdesk-test/0123456789abcdef0123:0123456789ab");
+  assert.equal(validate(base).image, "");
+  for (const image of ["node:22", "evil/agentdesk-test:latest", "agentdesk-test/0123456789abcdef0123:latest"])
+    assert.throws(() => validate({ ...base, image }), /测试镜像无效/, image);
+});
