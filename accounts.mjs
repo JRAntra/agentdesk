@@ -1,3 +1,4 @@
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -236,45 +237,54 @@ export async function accountStatus() {
   return results;
 }
 
-// Pass argv as data, never interpolate account labels or paths into AppleScript.
-const loginScript = `on run argv
-  set cmd to "cd / && /usr/bin/env -i TERM=xterm-256color"
-  repeat with arg in argv
-    set cmd to cmd & " " & quoted form of (contents of arg)
-  end repeat
-  tell application "Terminal"
-    activate
-    do script cmd
-  end tell
-end run`;
+// Terminal receives only a short file URL. Long PATH values must never pass
+// through the interactive shell's line editor or end up in shell history.
+export async function prepareLogin(id, provider = "claude") {
+  assertAccount(id, provider);
+  const env = await cliEnvironment(id, provider);
+  const dir = await mkdtemp(join(tmpdir(), "AgentDesk-"));
+  const file = join(dir, provider + ".command");
+  const args = [
+    "TERM=xterm-256color",
+    "HOME=" + homedir(),
+    "PATH=" + env.PATH,
+    "LANG=" + env.LANG,
+    "AGENT_DESK_HOME=" + resolve(agentDeskHome()),
+    "TMPDIR=" + env.TMPDIR,
+    ...(env.USER ? ["USER=" + env.USER] : []),
+    process.execPath,
+    "--disable-warning=ExperimentalWarning",
+    fileURLToPath(new URL("./login.mjs", import.meta.url)),
+    provider,
+    id,
+  ];
+  const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+  const script = [
+    "#!/bin/sh",
+    "cd / || exit 1",
+    "/bin/rm -f " + quote(file),
+    "/bin/rmdir " + quote(dir),
+    "exec /usr/bin/env -i " + args.map(quote).join(" "),
+    "",
+  ].join("\n");
+  try {
+    await writeFile(file, script, { mode: 0o700, flag: "wx" });
+    return file;
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 export async function loginAccount(id, provider = "claude") {
   assertAccount(id, provider);
   if (process.platform !== "darwin") throw Error("请在 macOS 上启动登录");
-  const env = await cliEnvironment(id, provider);
+  const file = await prepareLogin(id, provider);
   try {
-    await execute(
-      "/usr/bin/osascript",
-      [
-        "-e",
-        loginScript,
-        ...Object.entries({
-          HOME: homedir(),
-          PATH: env.PATH,
-          LANG: env.LANG,
-          AGENT_DESK_HOME: resolve(agentDeskHome()),
-          TMPDIR: env.TMPDIR,
-          ...(env.USER ? { USER: env.USER } : {}),
-        }).map(([k, v]) => k + "=" + v),
-        process.execPath,
-        "--disable-warning=ExperimentalWarning",
-        fileURLToPath(new URL("./login.mjs", import.meta.url)),
-        provider,
-        id,
-      ],
-      { timeout: 30000 },
-    );
+    await execute("/usr/bin/open", ["-a", "Terminal", file], { timeout: 30000 });
     return { started: true };
   } catch {
-    throw Error("无法启动登录，请检查终端自动化权限");
+    await rm(dirname(file), { recursive: true, force: true });
+    throw Error("无法打开终端，请检查 Terminal 是否可用");
   }
 }

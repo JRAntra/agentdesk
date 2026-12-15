@@ -9,7 +9,7 @@ async function login() {
   const { command, name } = platforms.find((p) => p.id === provider);
   const [bin, ...args] = command.split(" ");
   const env = await cliEnvironment(id, provider);
-  if (process.stdout.isTTY) process.stdout.write("\x1b[2J\x1b[H");
+  if (process.stdout.isTTY) process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
   console.log("AgentDesk · " + name + " · " + profile.label + "\n");
   console.log("$ " + command);
   const rl = createInterface({ input: process.stdin, output: process.stdout });

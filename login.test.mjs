@@ -79,3 +79,36 @@ test(
     assert.throws(() => addAccount({ provider: "codex", label: "a\nb" }));
   },
 );
+
+test("Terminal launcher never echoes a long PATH or runs login before Return", {timeout:10000}, async t => {
+  const { prepareLogin } = await import("./accounts.mjs");
+  const root = mkdtempSync(join(tmpdir(), "desk's test-"));
+  const old = {...process.env};
+  t.after(() => {
+    for (const k of ["HOME","AGENT_DESK_HOME","PATH"]) {
+      if (old[k] === undefined) delete process.env[k];
+      else process.env[k] = old[k];
+    }
+    rmSync(root,{recursive:true,force:true});
+  });
+  process.env.HOME = process.env.AGENT_DESK_HOME = root;
+  process.env.PATH = "/long secret path:".repeat(400) + old.PATH;
+  const bin = join(root, ".local/bin");
+  mkdirSync(bin,{recursive:true});
+  writeFileSync(join(bin,"claude"),'#!/bin/sh\necho "ran $* $CLAUDE_CONFIG_DIR"\n',{mode:0o700});
+  const file = await prepareLogin("secondary","claude");
+  const child = spawn(file,[],{stdio:["pipe","pipe","pipe"]});
+  const exit = once(child,"close");
+  let out = "";
+  for await (const chunk of child.stdout) {
+    out += chunk;
+    if (out.includes("按回车") && !child.stdin.writableEnded) {
+      assert.match(out,/\$ claude auth login/);
+      assert.doesNotMatch(out,/long secret path|env -i|ran auth/);
+      assert.ok(!existsSync(file));
+      child.stdin.end("\n");
+    }
+  }
+  assert.equal((await exit)[0],0);
+  assert.ok(out.includes("ran auth login "+join(root,"claude-secondary")));
+});
