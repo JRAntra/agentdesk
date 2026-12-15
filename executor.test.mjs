@@ -1,0 +1,239 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  realpathSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  linkSync,
+  symlinkSync,
+  rmSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { authorize, validate, within, safePath } from "./policy.mjs";
+import { executeJob, writeChanges } from "./executor.mjs";
+
+const path = "src/demo.js";
+const policy = {
+  level: 3,
+  paused: false,
+  paths: ["src/", "src"],
+  files: [path],
+  test: "test:unit",
+};
+const staging = {
+  ...policy,
+  level: 5,
+  repo: "example/sample",
+  workflow: "deploy.yml",
+  verifyUrl: "https://stage.example.org/",
+};
+
+test("policy limits activation, paths, test commands and staging scope", () => {
+  assert.deepEqual(validate(policy, true).paths, ["src"]);
+  assert.equal(validate(staging, true).base, "main");
+  assert.throws(() => validate(policy, false));
+  for (const p of [
+    "../other",
+    "/src/demo",
+    "src/.env",
+    "src/secret.pem",
+    "src/package.json",
+    "src/node_modules/x",
+    "src\\..\\x",
+  ])
+    assert.equal(safePath(p), false);
+  assert.equal(within("src2/demo", ["src"]), false);
+  for (const change of [
+    { level: 6 },
+    { test: "test && run" },
+    { files: ["outside"] },
+    { workflow: "production.yml" },
+    { base: "other" },
+    { verifyUrl: "http://example.org" },
+    { verifyUrl: "https://example.org/?key=x" },
+  ])
+    assert.throws(() => validate({ ...staging, ...change }, true));
+});
+
+test("permit requires independent roles and blocks stale or already started retries", () => {
+  const saved = validate(policy, true);
+  const prev = { revision: saved.revision, started: false };
+  const db = {
+    prepare: sql => ({
+      get: () =>
+        sql.includes("permits") ? prev : { policy: JSON.stringify(saved) },
+      run: () => assert.fail("unexpected permit"),
+    }),
+  };
+  const routes = {
+    fullstack: { provider: "codex" },
+    review: { provider: "codex" },
+  };
+  assert.throws(
+    () =>
+      authorize(db, "p", "job", true, { fullstack: routes.fullstack }, false),
+    /独立审查/
+  );
+  prev.started = true;
+  assert.throws(() => authorize(db, "p", "job", true, routes, true), /已进入/);
+  prev.started = false;
+  prev.revision = "stale";
+  assert.throws(() => authorize(db, "p", "job", true, routes, true), /已变更/);
+});
+
+function fixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "desk-job-")));
+  const old = process.env.AGENT_DESK_HOME;
+  process.env.AGENT_DESK_HOME = join(root, "home");
+  t.after(() => {
+    if (old === undefined) delete process.env.AGENT_DESK_HOME;
+    else process.env.AGENT_DESK_HOME = old;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const repo = join(root, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@localhost",
+        ...args,
+      ],
+      {
+        cwd: repo,
+        env: {
+          PATH: process.env.PATH,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
+      }
+    );
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, path), "original\n");
+  symlinkSync("demo.js", join(repo, "src/link.js"));
+  git("add", "src");
+  git("commit", "-qm", "baseline");
+  writeFileSync(join(repo, path), "uncommitted\n");
+  return {
+    repo,
+    job: {
+      id: "job",
+      path: repo,
+      title: "example",
+      description: "change",
+      messages: [],
+    },
+    policy: validate(policy, true),
+    progress() {},
+    guard() {},
+    stage: role => role,
+    finishStage() {},
+  };
+}
+
+test("refuses symlinks, hardlinks, and overwrites outside provided context before writing", async t => {
+  const { repo } = fixture(t);
+  symlinkSync("..", join(repo, "src/alias"));
+  linkSync(join(repo, path), join(repo, "src/hard"));
+  writeFileSync(join(repo, "src/other"), "keep");
+  for (const file of [
+    "src/link.js",
+    "src/alias/demo",
+    "src/hard",
+    path,
+    "src/other",
+    "src2/demo",
+  ]) {
+    await assert.rejects(
+      writeChanges(
+        repo,
+        ["src"],
+        [path],
+        [{ path: file, content: "bad" }],
+        new Set()
+      ),
+      /链接|覆盖|授权/
+    );
+  }
+  assert.equal(readFileSync(join(repo, path), "utf8"), "uncommitted\n");
+});
+
+test("read-only analysis reads committed files and rejects a committed symlink", async t => {
+  const options = fixture(t);
+  options.policy.level = 1;
+  options.ask = async (id, role, title, prompt, { context }) => {
+    assert.equal(role, "tl");
+    assert.deepEqual(context, [{ path, content: "original\n" }]);
+    return "read only";
+  };
+  assert.equal(await executeJob(options), "read only");
+  options.policy.files = ["src/link.js"];
+  await assert.rejects(executeJob(options), /常规上下文/);
+});
+
+test("isolated clone repairs failed tests before independent review and TL approval", async t => {
+  const options = fixture(t);
+  const roles = [],
+    tested = [];
+  options.ask = async (id, role, title, prompt, data) => {
+    roles.push(role);
+    if (role === "tl") {
+      if (!data.patch) return JSON.stringify({ brief: "change file" });
+      assert.equal(data.evidence, "review passed");
+      return JSON.stringify({ approved: true, summary: "accepted" });
+    }
+    if (role === "fullstack") {
+      if (tested.length) assert.match(data.feedback, /测试未通过/);
+      return JSON.stringify({
+        files: [{ path, content: tested.length ? "fixed" : "broken" }],
+      });
+    }
+    assert.equal(role, "review");
+    assert.equal(data.test, "npm run test:unit passed in isolated container");
+    assert.match(data.patch, /\+fixed/);
+    assert.doesNotMatch(data.patch, /broken|uncommitted/);
+    return JSON.stringify({ pass: true, evidence: "review passed" });
+  };
+  const report = await executeJob(options, {
+    test: async (cwd, script) => {
+      assert.notEqual(cwd, options.repo);
+      assert.equal(script, "test:unit");
+      tested.push(readFileSync(join(cwd, path), "utf8"));
+      return tested.length === 2;
+    },
+    deliver: () => assert.fail("no remote delivery"),
+  });
+  assert.match(report, /accepted/);
+  assert.deepEqual(tested, ["broken", "fixed"]);
+  assert.deepEqual(roles, ["tl", "fullstack", "fullstack", "review", "tl"]);
+  assert.equal(readFileSync(join(options.repo, path), "utf8"), "uncommitted\n");
+});
+
+test("revocation during generation stops before test and review", async t => {
+  const options = fixture(t);
+  let revoked = false;
+  options.guard = () => {
+    if (revoked) throw new Error("revoked");
+  };
+  options.ask = async (id, role) => {
+    if (role === "tl") return JSON.stringify({ brief: "change file" });
+    revoked = true;
+    return JSON.stringify({ files: [{ path, content: "blocked" }] });
+  };
+  await assert.rejects(
+    executeJob(options, {
+      test: () => assert.fail("must not test"),
+      deliver: () => assert.fail("must not deliver"),
+    }),
+    /revoked/
+  );
+});

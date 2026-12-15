@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AgentDesk · 自托管 AI 团队看板</title>
+    <meta
+      name="description"
+      content="在本机管理多个项目，为不同角色配置模型和 Claude 账号，跟踪需求、任务与验收记录。AgentDesk 采用 MIT 许可证。"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233f52eb'/%3E%3Cpath fill='white' d='M5 23L14 8H20L11 23ZM16 23L22 13L28 23Z'/%3E%3C/svg%3E"
+    />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --blue: #394be2;
+        --text: #17182a;
+        --muted: #535971;
+        --line: #dde0eb;
+        --curve: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      body {
+        margin: 0;
+        background: #f8f9fe;
+        color: var(--text);
+        font:
+          400 16px/24px Geist,
+          system-ui,
+          sans-serif;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      figure,
+      pre {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3 {
+        text-wrap: balance;
+      }
+      p {
+        text-wrap: pretty;
+        color: var(--muted);
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      a:hover {
+        color: var(--blue);
+      }
+      a:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #7683ff;
+        outline-offset: 4px;
+      }
+      .heading-1 {
+        font:
+          600 60px/1 Geist,
+          system-ui,
+          sans-serif;
+        letter-spacing: -0.05em;
+      }
+      .heading-3 {
+        font-size: 36px;
+        line-height: 40px;
+        font-weight: 600;
+        letter-spacing: -0.04em;
+      }
+      .heading-5 {
+        font-size: 24px;
+        line-height: 32px;
+        font-weight: 600;
+      }
+      .heading-6 {
+        font-size: 20px;
+        line-height: 28px;
+        font-weight: 600;
+      }
+      .title-2 {
+        font-size: 18px;
+        line-height: 28px;
+        font-weight: 500;
+      }
+      .title-4 {
+        font-size: 14px;
+        line-height: 20px;
+        font-weight: 500;
+      }
+      .caption-4 {
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+      }
+      .wrap {
+        width: min(1160px, 100% - 64px);
+        margin: auto;
+      }
+      .row,
+      nav,
+      footer,
+      .brand,
+      .bar,
+      .task,
+      .cta,
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      nav,
+      footer,
+      .bar {
+        justify-content: space-between;
+      }
+      nav {
+        width: min(780px, 100% - 32px);
+        margin: 24px auto 0;
+        background: #ffffffdf;
+        backdrop-filter: blur(12px);
+        padding: 12px 16px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        box-shadow: 0 4px 16px #1f257009;
+      }
+      .brand {
+        gap: 8px;
+        letter-spacing: -0.04em;
+      }
+      .mark {
+        width: 32px;
+        height: 32px;
+        background: var(--blue);
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+        color: white;
+      }
+      .mark:before {
+        content: "";
+        width: 24px;
+        height: 16px;
+        background: currentColor;
+        clip-path: polygon(
+          0 100%,
+          38% 0,
+          64% 0,
+          26% 100%,
+          47% 100%,
+          73% 33%,
+          100% 100%
+        );
+      }
+      .links {
+        display: flex;
+        gap: 24px;
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: 2fr 3fr;
+        gap: 48px;
+        align-items: center;
+        padding: 96px 0;
+      }
+      .eyebrow {
+        color: var(--blue);
+        letter-spacing: 0.09em;
+        margin-bottom: 24px;
+      }
+      h1 {
+        max-width: 680px;
+        background: linear-gradient(90deg, #000, #666);
+        background-clip: text;
+        color: transparent;
+      }
+      h1 span {
+        display: block;
+        margin-top: 16px;
+      }
+      .lead {
+        margin: 24px 0 32px;
+        max-width: 390px;
+      }
+      .cta {
+        background: var(--blue);
+        color: white;
+        padding: 8px 12px;
+        border-radius: 8px;
+        min-height: 44px;
+        width: fit-content;
+        font-weight: 600;
+        transition: transform 0.5s var(--curve);
+      }
+      .cta:hover {
+        transform: translateY(-2px);
+        color: white;
+        background: #2d3bc4;
+      }
+      .cta:active {
+        transform: scale(0.98);
+      }
+      .proof {
+        color: var(--muted);
+      }
+      figure {
+        background: #dfe4ff;
+        padding: 32px;
+        border-radius: 24px;
+        position: relative;
+        isolation: isolate;
+      }
+      figure:before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Ccircle cx='8' cy='8' r='1' fill='%239ba9ff'/%3E%3C/svg%3E");
+      }
+      .desk {
+        border: 1px solid #ced3ed;
+        background: white;
+        box-shadow: 0 16px 32px #25328f26;
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .bar {
+        background: #f7f8fd;
+        color: #535971;
+        padding: 12px 16px;
+      }
+      .dots {
+        display: flex;
+        gap: 4px;
+      }
+      .dots i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #bec4da;
+      }
+      .screen {
+        padding: 24px;
+      }
+      .legend {
+        justify-content: space-between;
+        margin-bottom: 16px;
+      }
+      .legend span {
+        color: #156856;
+        background: #e0faf0;
+        border-radius: 8px;
+        padding: 4px 8px;
+      }
+      button {
+        border: 0;
+        background: transparent;
+        color: var(--blue);
+        font: inherit;
+        cursor: pointer;
+        min-height: 32px;
+      }
+      button:focus-visible {
+        outline: 3px solid #7683ff;
+        outline-offset: 2px;
+      }
+      #next {
+        flex: none;
+      }
+      #reset:hover {
+        text-decoration: underline;
+      }
+      #message {
+        margin: 16px 0;
+        padding: 12px;
+        background: #f1f3ff;
+        border-radius: 8px;
+        color: #303e97;
+      }
+      .graph {
+        background: var(--blue);
+        color: white;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 8px;
+      }
+      .graph strong {
+        display: block;
+        margin: 8px 0;
+      }
+      progress {
+        display: block;
+        width: 100%;
+        height: 6px;
+        accent-color: #9bffe5;
+        border: 0;
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      progress::-webkit-progress-bar {
+        background: #687bff;
+      }
+      progress::-webkit-progress-value {
+        background: #9bffe5;
+      }
+      .task {
+        padding: 12px 0;
+        gap: 12px;
+      }
+      .task:last-child {
+        padding-bottom: 0;
+      }
+      .avatar {
+        background: #e4e8ff;
+        color: #3545b5;
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        flex: none;
+      }
+      .task:nth-last-child(2) .avatar {
+        background: #fff1d9;
+        color: #944712;
+      }
+      .task:last-child .avatar {
+        background: #d9f6ed;
+        color: #156856;
+      }
+      .task small {
+        display: block;
+        color: var(--muted);
+      }
+      .state {
+        margin-left: auto;
+        white-space: nowrap;
+        color: var(--blue);
+      }
+      .task:nth-last-child(2) .state {
+        color: #944712;
+      }
+      .task:last-child .state {
+        color: #156856;
+      }
+      section:not(.hero) {
+        padding: 80px 0;
+        border-top: 1px solid var(--line);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 40px;
+        margin-top: 48px;
+      }
+      h3 {
+        margin: 12px 0;
+      }
+      .num {
+        color: var(--blue);
+        letter-spacing: 0.1em;
+      }
+      .split {
+        display: grid;
+        grid-template-columns: 2fr 3fr;
+        gap: 48px;
+      }
+      .split p {
+        margin: 16px 0;
+      }
+      pre {
+        padding: 24px;
+        background: #181818;
+        color: #ebefff;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        border-radius: 16px;
+        font:
+          400 14px/28px "Geist Mono",
+          monospace;
+      }
+      code {
+        font-family: "Geist Mono", monospace;
+      }
+      code span {
+        color: #aae6cf;
+      }
+      details {
+        border-bottom: 1px solid var(--line);
+        padding: 16px 0;
+      }
+      details:first-child {
+        padding-top: 0;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      summary:hover {
+        color: var(--blue);
+      }
+      footer {
+        padding: 32px 0 48px;
+        color: var(--muted);
+      }
+      @media (max-width: 1000px) {
+        .hero,
+        .split {
+          grid-template-columns: 1fr;
+          gap: 40px;
+        }
+        .hero {
+          padding: 64px 0;
+        }
+        .wrap {
+          max-width: 700px;
+        }
+        h1 span {
+          display: inline;
+          margin: 0;
+        }
+        .lead {
+          max-width: 580px;
+        }
+        .grid {
+          gap: 24px;
+        }
+      }
+      @media (max-width: 700px) {
+        .wrap {
+          width: calc(100% - 40px);
+        }
+        .links {
+          gap: 16px;
+        }
+        .links a:first-child {
+          display: none;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .heading-1 {
+          font-size: 48px;
+        }
+        h1 span {
+          display: block;
+          margin-top: 12px;
+        }
+        .heading-3 {
+          font-size: 30px;
+          line-height: 36px;
+        }
+        figure {
+          padding: 12px;
+          border-radius: 20px;
+        }
+        .desk {
+          border-radius: 8px;
+        }
+        .screen,
+        .graph,
+        pre {
+          padding: 12px;
+        }
+        .task {
+          gap: 8px;
+        }
+        .graph {
+          margin-bottom: 16px;
+        }
+        section:not(.hero) {
+          padding: 48px 0;
+        }
+        footer {
+          flex-wrap: wrap;
+        }
+      }
+      @media (max-width: 380px) {
+        .heading-1 {
+          font-size: 36px;
+          line-height: 40px;
+        }
+        .links a:nth-child(2) {
+          display: none;
+        }
+        .avatar {
+          display: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .cta {
+          transition: none;
+        }
+        .cta:hover,
+        .cta:active {
+          transform: none;
+        }
+      }
+      @media (forced-colors: active) {
+        h1 {
+          color: CanvasText;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="主导航">
+      <a class="brand heading-6" href="#" aria-current="page"
+        ><span class="mark"></span>AgentDesk</a
+      >
+      <div class="links title-4">
+        <a href="#features">功能</a><a href="#setup">部署</a
+        ><a href="https://github.com/JRAntra/agentdesk#readme">文档</a
+        ><a href="https://github.com/JRAntra/agentdesk">GitHub ↗</a>
+      </div>
+    </nav>
+    <main class="wrap">
+      <section class="hero">
+        <div>
+          <p class="eyebrow title-4" lang="en">One desk for your AI team</p>
+          <h1 class="heading-1">一个看板，<span>带好 AI 团队</span></h1>
+          <p class="lead title-2">
+            把 AgentDesk 装在自己的电脑或服务器上。通过 SSH
+            隧道在浏览器里管理项目、分派任务、验收交付。
+          </p>
+          <div class="row">
+            <a class="cta" href="#setup"
+              >自托管部署 <span aria-hidden="true">↓</span></a
+            ><span class="proof title-4">MIT 开源许可</span>
+          </div>
+        </div>
+        <figure aria-label="交互演示，收藏旅行路线">
+          <div class="desk">
+            <div class="bar caption-4">
+              <span class="dots"><i></i><i></i><i></i></span>AgentDesk /
+              在线体验<button id="reset">重置</button>
+            </div>
+            <div class="screen">
+              <div class="legend">
+                <b class="heading-6">Atlas · 旅行手册</b
+                ><span class="caption-4">纯演示</span>
+              </div>
+              <div class="graph">
+                <div class="caption-4">固定需求 · 无需输入</div>
+                <strong>我想收藏旅行路线，刷新后还能找到。</strong>
+                <progress value="0" max="4" aria-label="演示进度"></progress>
+              </div>
+              <div id="tasks">
+                <div class="task title-4">
+                  <b class="avatar caption-4">TL</b>
+                  <div>
+                    负责人自动拆分<small class="caption-4"
+                      >开发与测试分开派工</small
+                    >
+                  </div>
+                  <span class="state caption-4">待提交</span>
+                </div>
+                <div class="task title-4">
+                  <b class="avatar caption-4">DEV</b>
+                  <div>
+                    开发交付<small class="caption-4">收藏按钮与本地保存</small>
+                  </div>
+                  <span class="state caption-4">待派工</span>
+                </div>
+                <div class="task title-4">
+                  <b class="avatar caption-4">QA</b>
+                  <div>
+                    独立测试<small class="caption-4"
+                      >收藏、刷新与取消收藏</small
+                    >
+                  </div>
+                  <span class="state caption-4">待派工</span>
+                </div>
+              </div>
+              <p role="status" class="title-4" id="message">
+                点击「提需求」，查看负责人如何分工。
+              </p>
+              <div class="row">
+                <button class="cta title-4" id="next">提需求 →</button>
+                <p class="caption-4">
+                  仅模拟流程，不调用模型、不改文件。请勿提供隐私信息。
+                </p>
+              </div>
+              <noscript>请启用 JavaScript 体验演示。</noscript>
+            </div>
+          </div>
+        </figure>
+      </section>
+      <section id="features">
+        <h2 class="heading-3">从一条需求，<br />到一份可核对的交付。</h2>
+        <div class="grid">
+          <article>
+            <b class="num caption-4">01 / PROJECTS</b>
+            <h3 class="heading-6">项目各有分工</h3>
+            <p>
+              为工作目录建立独立看板。新项目可以复用团队名册，已有任务留在原项目。
+            </p>
+          </article>
+          <article>
+            <b class="num caption-4">02 / TEAM</b>
+            <h3 class="heading-6">角色各选模型</h3>
+            <p>
+              给负责人、开发和审查成员分别配置模型与推理强度。使用 Claude
+              时，还能按角色指定两个账号中的一个。
+            </p>
+          </article>
+          <article>
+            <b class="num caption-4">03 / REVIEW</b>
+            <h3 class="heading-6">验收有据可查</h3>
+            <p>
+              打开任务历程，核对成员交付、实际回报的模型和用量。按天查看更新，找出需要你决定的问题。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section class="split" id="setup">
+        <div>
+          <h2 class="heading-3">自托管部署</h2>
+          <p>
+            在电脑或自己的服务器上准备 Git 和 Node.js 22.23
+            或更高版本。在交互式终端中克隆项目、构建并启动。
+          </p>
+          <p>
+            远程部署时，在本机另开终端，将命令中的 user@server 换成你的 SSH
+            目标。保持隧道连接，在本机浏览器打开服务端输出的完整链接。请保密含令牌的链接，无需将端口开放到公网。
+          </p>
+          <a
+            class="title-4 num"
+            href="https://github.com/JRAntra/agentdesk/releases/latest"
+            >查看最新版本 ↗</a
+          >
+        </div>
+        <pre><code><span># 01　克隆仓库</span>
+git clone https://github.com/JRAntra/agentdesk.git
+<span># 02　进入项目</span>
+cd agentdesk
+<span># 03　安装依赖、构建并启动</span>
+npm ci &amp;&amp; npm run build &amp;&amp; npm start
+
+<span># 04　仅远程部署时，在本机执行</span>
+ssh -N -L 127.0.0.1:4317:127.0.0.1:4317 user@server</code></pre>
+      </section>
+      <section class="split">
+        <div>
+          <h2 class="heading-3">使用前须知</h2>
+          <p>先用一个测试项目熟悉派工和验收流程。</p>
+        </div>
+        <div>
+          <details>
+            <summary>数据存在哪里？</summary>
+            <p>
+              项目和任务记录保存在运行 AgentDesk
+              的电脑或服务器上。派工时，任务和参考材料会发送给所选模型提供商。请先移除凭据、个人信息和未授权内容。
+            </p>
+          </details>
+          <details>
+            <summary>模型调用免费吗？</summary>
+            <p>
+              AgentDesk 采用 MIT 许可证。模型调用仍需安装对应的 CLI
+              并登录，费用和额度取决于你的账号。
+            </p>
+          </details>
+          <details>
+            <summary>两个 Claude 账号怎样分开？</summary>
+            <p>
+              默认账号沿用本机 Claude
+              配置，第二账号有独立配置目录。分别登录后为成员选择账号，派工失败不会自动切换。
+            </p>
+          </details>
+          <details>
+            <summary>登记待办会立即调用模型吗？</summary>
+            <p>
+              「新建任务」只登记待办。使用「提需求」提交给负责人，才会启动自动派工流程。
+            </p>
+          </details>
+          <details>
+            <summary>受保护的 L5 交付需要什么？</summary>
+            <p>
+              L5 需要配置 GitHub 仓库、受保护的 main
+              分支、必需检查、工作流和非生产验证地址。管理员也必须遵守分支保护。
+            </p>
+          </details>
+          <details>
+            <summary>支持生产环境发布吗？</summary>
+            <p>
+              不支持。L5
+              仅面向非生产环境。请独立管理生产凭据、发布审批和部署流程。
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap title-4">
+      <a href="https://github.com/JRAntra/agentdesk">JRAntra / AgentDesk</a
+      ><a href="https://github.com/JRAntra/agentdesk/blob/main/LICENSE"
+        >MIT License</a
+      ><a class="cta" href="#setup">自托管部署 ↑</a>
+    </footer>
+    <script>
+      const steps = [
+        [
+          "提需求 →",
+          "点击「提需求」，查看负责人如何分工。",
+          "待提交",
+          "待派工",
+          "待派工",
+        ],
+        [
+          "查看交付 →",
+          "TL 已自动拆成两项任务。开发负责保存路线，独立测试负责核对刷新后的状态。",
+          "已拆分",
+          "开发中",
+          "等交付",
+        ],
+        [
+          "运行测试 →",
+          "开发已交付收藏按钮，路线编号会保存在浏览器中。下一步由独立测试复核。",
+          "已拆分",
+          "已交付",
+          "待测试",
+        ],
+        [
+          "确认验收 ✓",
+          "模拟测试通过 3/3。收藏后显示星标，刷新后仍保留，取消后星标消失。",
+          "待验收",
+          "已交付",
+          "已通过",
+        ],
+        [
+          "再体验一次",
+          "已验收。路线收藏需求和两项子任务均已关闭。",
+          "已完成",
+          "已完成",
+          "已完成",
+        ],
+      ];
+      const next = document.querySelector("#next");
+      const states = document.querySelectorAll(".state");
+      let step = 0;
+      function show(index) {
+        step = index;
+        const [label, summary, ...statuses] = steps[index];
+        next.textContent = label;
+        document.querySelector("#message").textContent = summary;
+        document.querySelector("progress").value = index;
+        states.forEach((node, i) => (node.textContent = statuses[i]));
+      }
+      next.addEventListener("click", () => show((step + 1) % steps.length));
+      document.querySelector("#reset").addEventListener("click", () => show(0));
+    </script>
+  </body>
+</html>

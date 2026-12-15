@@ -1,0 +1,565 @@
+import { accountStatus, loginAccount } from "./accounts.mjs";
+import { validate, policyFor } from "./policy.mjs";
+import { kick as startWorker } from "./worker.mjs";
+import {
+  initQueue,
+  attachRequirements,
+  enqueue,
+  kickFailed,
+} from "./queue.mjs";
+import { sensitive } from "./events.mjs";
+import { resolveRoute, routingKey } from "./catalog.mjs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { isEffort, optionalEffort } from "./effort.mjs";
+import { defaultAgents, upgradeRoster, consolidate } from "./roles.mjs";
+
+const home =
+  process.env.AGENT_DESK_HOME ||
+  join(homedir(), "Library", "Application Support", "AgentDesk");
+const statuses = new Set([
+  "todo",
+  "running",
+  "blocked",
+  "review",
+  "done",
+  "failed",
+]);
+const chunkSize = 64 * 1024;
+let database;
+
+function field(value, max, required = true) {
+  if (!required && value == null) return "";
+  if (
+    typeof value !== "string" ||
+    value.length > max ||
+    (required && !value.trim())
+  )
+    throw new Error("请检查必填项和输入长度");
+  return value.trim();
+}
+
+function addProject(db, { name, path, projectId, template = "default" }) {
+  if (!["default", "empty", "copy"].includes(template))
+    throw new Error("未知模板");
+  try {
+    if (!isAbsolute(path)) throw new Error();
+    path = realpathSync(path);
+    if (!statSync(path).isDirectory()) throw new Error();
+  } catch {
+    throw new Error("请提供可访问的绝对目录路径");
+  }
+  const id = createHash("sha256").update(path).digest("hex").slice(0, 20);
+  if (db.prepare("SELECT 1 FROM projects WHERE id=?").get(id))
+    throw new Error("项目目录已注册");
+  let roles =
+    typeof defaultAgents === "function" ? defaultAgents() : defaultAgents;
+  if (template === "copy") {
+    const origin = db
+      .prepare("SELECT agents FROM projects WHERE id=?")
+      .get(field(projectId, 20));
+    if (!origin) throw new Error("来源项目不存在");
+    roles = JSON.parse(origin.agents);
+  }
+  db.prepare("INSERT INTO projects VALUES(?,?,?,?)").run(
+    id,
+    field(name, 120),
+    path,
+    JSON.stringify(template === "empty" ? [] : roles)
+  );
+  return id;
+}
+
+export function connect() {
+  if (database) return database;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(home, "desk.sqlite"));
+  try {
+    db.exec(`PRAGMA busy_timeout=3000;
+      BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT,path TEXT UNIQUE,agents TEXT);
+      CREATE TABLE IF NOT EXISTS changes(project TEXT, task TEXT, data TEXT);
+      CREATE INDEX IF NOT EXISTS by_project ON changes(project);`);
+    initQueue(db);
+    let root;
+    if (process.env.AGENT_DESK_SAMPLE_ROOT) {
+      try {
+        const dir = realpathSync(process.env.AGENT_DESK_SAMPLE_ROOT);
+        if (statSync(dir).isDirectory()) root = dir;
+      } catch {
+        /* A disconnected volume should not hide other projects. */
+      }
+    }
+    if (root) {
+      if (!db.prepare("SELECT 1 FROM projects LIMIT 1").get())
+        addProject(db, { name: "Sample", path: root });
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS roster_migrations(project TEXT, version INTEGER, PRIMARY KEY(project,version))"
+      );
+      const current = db
+        .prepare("SELECT id,agents FROM projects WHERE path=?")
+        .get(root);
+      if (
+        current &&
+        db
+          .prepare("INSERT OR IGNORE INTO roster_migrations VALUES(?,2)")
+          .run(current.id).changes
+      ) {
+        const upgraded = upgradeRoster(JSON.parse(current.agents));
+        db.prepare("UPDATE projects SET agents=? WHERE id=?").run(
+          JSON.stringify(upgraded),
+          current.id
+        );
+      }
+      if (
+        current &&
+        db
+          .prepare("INSERT OR IGNORE INTO roster_migrations VALUES(?,3)")
+          .run(current.id).changes
+      ) {
+        const { agents } = db
+          .prepare("SELECT agents FROM projects WHERE id=?")
+          .get(current.id);
+        db.prepare("UPDATE projects SET agents=? WHERE id=?").run(
+          JSON.stringify(consolidate(JSON.parse(agents))),
+          current.id
+        );
+      }
+    }
+    db.exec("COMMIT");
+    database = db;
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function* linesOf(fd) {
+  const { size } = fstatSync(fd);
+  const chunk = Buffer.allocUnsafe(chunkSize);
+  const line = Buffer.allocUnsafe(chunkSize);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let length = 0;
+  function decode() {
+    try {
+      return decoder.decode(line.subarray(0, length));
+    } catch {
+      return "";
+    }
+  }
+  for (let offset = 0; offset < size;) {
+    const count = readSync(
+      fd,
+      chunk,
+      0,
+      Math.min(size - offset, chunkSize),
+      offset
+    );
+    if (!count) throw new Error("读取日志时文件已改变");
+    offset += count;
+    const bytes = chunk.subarray(0, count);
+    for (let start = 0; start < count;) {
+      const newline = bytes.indexOf(10, start);
+      const end = newline < 0 ? count : newline;
+      if (length + end - start <= line.length)
+        bytes.copy(line, length, start, end);
+      length += end - start;
+      if (newline < 0) break;
+      if (length && length <= line.length) yield decode();
+      length = 0;
+      start = end + 1;
+    }
+  }
+  if (length && length <= line.length) yield decode();
+}
+
+function* journal(projectId) {
+  let fd;
+  try {
+    fd = openSync(join(home, "events", projectId + ".jsonl"), "r");
+    for (const line of linesOf(fd)) {
+      try {
+        const row = JSON.parse(line);
+        if (
+          !["bridge", "report"].includes(row.source) ||
+          !statuses.has(row.status) ||
+          typeof row.at !== "string" ||
+          !Number.isFinite(Date.parse(row.at))
+        )
+          continue;
+        yield {
+          id: field(row.id, 256),
+          title: field(row.title, 1024),
+          agentId: field(row.agentId, 128),
+          source: row.source,
+          status: row.status,
+          at: new Date(row.at).toISOString(),
+          message: field(row.message, 32768, false),
+          model: field(row.model, 256, false) || undefined,
+          effort: isEffort(row.effort) ? row.effort : undefined,
+          requestedEffort: isEffort(row.requestedEffort)
+            ? row.requestedEffort
+            : undefined,
+          provider: field(row.provider, 128, false) || undefined,
+          kind: field(row.kind, 128, false) || undefined,
+          tokens: Number.isFinite(row.tokens) ? row.tokens : undefined,
+          durationMs: Number.isFinite(row.durationMs)
+            ? row.durationMs
+            : undefined,
+        };
+      } catch {
+        /* An incomplete or invalid record must not hide other tasks. */
+      }
+    }
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw new Error("无法读取项目事件");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function* records(db, projectId) {
+  yield* journal(projectId);
+  for (const { data } of db
+    .prepare("SELECT data FROM changes WHERE project=? ORDER BY rowid")
+    .iterate(projectId)) {
+    const row = JSON.parse(data);
+    row.manual = row.source !== "queue" || row.kind === "manual";
+    yield row;
+  }
+}
+
+function tasksFor(db, projectId, pendingOnly) {
+  const tasks = new Map();
+  for (const row of records(db, projectId)) {
+    let task = tasks.get(row.id);
+    if (!task) {
+      task = { id: row.id, events: [], description: "" };
+      tasks.set(row.id, task);
+    }
+    if (row.description) task.description = row.description;
+    if (pendingOnly) {
+      if (!task.updatedAt || row.at >= task.updatedAt) {
+        Object.assign(task, {
+          title: row.title,
+          status: row.status,
+          agentId: row.agentId,
+          updatedAt: row.at,
+        });
+      }
+    } else task.events.push(row);
+  }
+  if (!pendingOnly)
+    for (const task of tasks.values()) {
+      task.events.sort((a, b) => a.at.localeCompare(b.at));
+      task.createdAt = task.events[0].at;
+      let index = 0;
+      for (const {
+        id,
+        title,
+        agentId,
+        source,
+        description,
+        provider,
+        manual,
+        ...event
+      } of task.events) {
+        if (
+          task.agentId !== agentId ||
+          (provider && provider !== task.provider)
+        ) {
+          delete task.model;
+          delete task.provider;
+        }
+        Object.assign(task, {
+          title,
+          agentId,
+          source,
+          updatedAt: event.at,
+          status: event.status,
+        });
+        if (description) task.description = description;
+        if (!manual && provider) task.provider = provider;
+        if (manual) delete event.model;
+        else if (event.model) task.model = event.model;
+        task.events[index++] = {
+          title,
+          ...event,
+          agentId,
+          source: manual ? "manual" : source,
+          provider: manual ? undefined : provider,
+        };
+      }
+    }
+  if (!pendingOnly) attachRequirements(db, projectId, tasks);
+  return [...tasks.values()].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt)
+  );
+}
+
+function execute(db, action, payload, dispatch) {
+  let { projectId } = payload;
+  if (action === "addProject") projectId = addProject(db, payload);
+  const projects = db
+    .prepare("SELECT id,name,path FROM projects ORDER BY rowid")
+    .all();
+  if (action === "snapshot" && projectId == null) {
+    if (!projects.length) return { projects, project: null, tasks: [] };
+    projectId = projects[0].id;
+  }
+  const selected = projects.find(p => p.id === projectId);
+  if (!selected) throw new Error("项目不存在");
+  const agents = JSON.parse(
+    db.prepare("SELECT agents FROM projects WHERE id=?").get(projectId).agents
+  );
+  let tasks = tasksFor(db, projectId, action === "pending");
+  switch (action) {
+    case "pending":
+      return tasks
+        .filter(t => t.status === "todo")
+        .map(({ id, title, description, agentId, updatedAt }) => ({
+          id,
+          title,
+          description,
+          agentId,
+          updatedAt,
+        }));
+    case "snapshot":
+    case "addProject":
+      break;
+    case "updateProject":
+      selected.name = field(payload.name, 120);
+      db.prepare("UPDATE projects SET name=? WHERE id=?").run(
+        selected.name,
+        projectId
+      );
+      break;
+    case "saveAutomation": {
+      const policy = validate(payload.automation, payload.confirmed);
+      db.prepare("INSERT OR REPLACE INTO automation VALUES(?,?)").run(
+        projectId,
+        JSON.stringify(policy)
+      );
+      break;
+    }
+    case "saveAgent": {
+      const a = payload.agent || {};
+      if (
+        typeof a.id !== "string" ||
+        sensitive.test(a.id) ||
+        !/^[a-zA-Z0-9_.:-]{1,120}$/.test(a.id)
+      )
+        throw new Error("成员 ID 格式无效");
+      const agent = {
+        id: field(a.id, 128),
+        name: field(a.name, 120),
+        model: field(a.model, 256),
+        ...(optionalEffort(a.effort) ? { effort: a.effort } : {}),
+        provider: field(a.provider, 128),
+        description: field(a.description, 8000, false),
+      };
+      if (a.provider === "Anthropic" && a.account === "secondary")
+        agent.account = "secondary";
+      if (a.account && !["secondary", "default"].includes(a.account))
+        throw new Error("账号无效");
+      const index = agents.findIndex(item => item.id === agent.id);
+      if (!payload.syncDispatch && agents[index]?.dispatchVersion === 1) {
+        if (routingKey(agent) !== routingKey(agents[index]))
+          throw new Error("请通过派工设置修改已接入的成员");
+        agent.dispatchVersion = 1;
+      }
+      if (payload.syncDispatch) {
+        resolveRoute(agent);
+        agent.dispatchVersion = 1;
+        const actual = index < 0 ? null : routingKey(agents[index]);
+        if (payload.expectedRoute !== actual)
+          throw new Error("派工设置已更新，请关闭后重新打开成员设置");
+      }
+      agents[index < 0 ? agents.length : index] = agent;
+      db.prepare("UPDATE projects SET agents=? WHERE id=?").run(
+        JSON.stringify(agents),
+        projectId
+      );
+      break;
+    }
+    case "submitRequirement":
+    case "retryRequirement": {
+      dispatch.id = enqueue(
+        db,
+        selected,
+        tasks,
+        payload,
+        action === "retryRequirement"
+      );
+      tasks = tasksFor(db, projectId);
+      break;
+    }
+    case "addTask":
+    case "updateTask": {
+      const editing = action === "updateTask";
+      const old = editing
+        ? tasks.find(t => t.id === payload.taskId)
+        : undefined;
+      if (editing && !old) throw new Error("任务不存在");
+      if (
+        editing &&
+        payload.expectedAt !== undefined &&
+        old.updatedAt !== payload.expectedAt
+      )
+        throw new Error("任务已更新，请刷新后重试");
+      const agentId =
+        editing && payload.agentId == null
+          ? old.agentId
+          : field(payload.agentId, 128);
+      const agent = agents.find(a => a.id === agentId);
+      if (!agent && agentId !== old?.agentId) throw new Error("成员不存在");
+      const status = editing ? payload.status : "todo";
+      if (!statuses.has(status)) throw new Error("未知状态");
+      if (old?.isRequirement || old?.parentId) {
+        const root = old.isRequirement
+          ? old
+          : tasks.find(t => t.id === old.parentId);
+        if (
+          root?.status === "running" ||
+          old.status !== "review" ||
+          status !== "done" ||
+          agentId !== old.agentId ||
+          payload.expectedAt !== old.updatedAt
+        )
+          throw new Error("自动任务仅支持验收待审核的交付");
+      }
+      const row = {
+        id: old?.id ?? randomUUID(),
+        title: old?.title ?? field(payload.title, 512),
+        source: old?.source ?? "manual",
+        agentId,
+        status,
+        at: new Date(
+          Math.max(Date.now(), old ? Date.parse(old.updatedAt) + 1 : 0)
+        ).toISOString(),
+        description:
+          old?.description ?? field(payload.description, 16000, false),
+        message: editing ? field(payload.message, 16000, false) : "创建任务",
+        kind: "manual",
+      };
+      db.prepare("INSERT INTO changes VALUES(?,?,?)").run(
+        projectId,
+        row.id,
+        JSON.stringify(row)
+      );
+      if (old?.isRequirement) {
+        for (const child of tasks.filter(
+          t => t.parentId === old.id && t.status === "review"
+        )) {
+          const accepted = {
+            ...row,
+            id: child.id,
+            title: child.title,
+            agentId: child.agentId,
+            description: child.description,
+            at: new Date(
+              Math.max(Date.parse(row.at), Date.parse(child.updatedAt) + 1)
+            ).toISOString(),
+          };
+          db.prepare("INSERT INTO changes VALUES(?,?,?)").run(
+            projectId,
+            child.id,
+            JSON.stringify(accepted)
+          );
+        }
+      }
+      tasks = tasksFor(db, projectId);
+      break;
+    }
+    default:
+      throw new Error("未知操作");
+  }
+  return {
+    projects,
+    project: { ...selected, agents, automation: policyFor(db, projectId) },
+    tasks,
+  };
+}
+
+export async function apply(action, payload = {}, { kick } = {}) {
+  if (action === "accountStatus") return accountStatus();
+  if (action === "loginAccount") return loginAccount(payload.account);
+  if (action === "pending") {
+    field(payload.projectId, 20);
+    let reader;
+    try {
+      reader = new DatabaseSync(join(home, "desk.sqlite"), { readOnly: true });
+    } catch {
+      throw new Error(
+        "无法只读打开本地数据库，请先在 AgentDesk 初始化项目并检查读取权限"
+      );
+    }
+    try {
+      reader.exec("PRAGMA busy_timeout=3000; BEGIN");
+      return execute(reader, action, payload);
+    } finally {
+      reader.close();
+    }
+  }
+  const db = connect();
+  db.exec(action === "snapshot" ? "BEGIN" : "BEGIN IMMEDIATE");
+  const dispatch = {};
+  let result;
+  try {
+    result = execute(db, action, payload, dispatch);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  if (dispatch.id) {
+    const projectId = result.project.id;
+    try {
+      (kick ?? startWorker)(projectId, dispatch.id);
+    } catch {
+      kickFailed(projectId, dispatch.id);
+      return apply("snapshot", { projectId });
+    }
+  }
+  return result;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  await serve();
+
+export async function serve() {
+  for await (const line of createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity,
+  })) {
+    let id = null;
+    try {
+      const request = JSON.parse(line);
+      id = request.id ?? null;
+      const result = await apply(request.action, request.payload);
+      console.log(JSON.stringify({ id, result }));
+    } catch (error) {
+      console.log(
+        JSON.stringify({
+          id,
+          error: error instanceof SyntaxError ? "无效请求" : error.message,
+        })
+      );
+    }
+  }
+}

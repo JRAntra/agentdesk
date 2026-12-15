@@ -1,0 +1,297 @@
+import { defaultAgents } from "./roles.mjs";
+import { chromium } from "playwright";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import assert from "node:assert/strict";
+const home = realpathSync(mkdtempSync(join(tmpdir(), "desk-ui-")));
+const root = join(home, "First");
+mkdirSync(root);
+process.env.AGENT_DESK_HOME = home;
+process.env.AGENT_DESK_SAMPLE_ROOT = root;
+const second = join(home, "Second");
+mkdirSync(second);
+let browser;
+try {
+  const { readRoute } = await import("./routes.mjs");
+  const { apply } = await import("./store.mjs");
+  const { reportEvent } = await import("./events.mjs");
+  const errors = [];
+  browser = await chromium.launch({ channel: "chrome", headless: true });
+  const page = await browser.newPage({
+    viewport: { width: 1390, height: 875 },
+  });
+  page.setDefaultTimeout(5500);
+  page.on("pageerror", e => errors.push(e));
+  let copied = "",
+    implementationRequested;
+  await page.exposeFunction("desk", async (action, payload) => {
+    if (action === "accountStatus")
+      return [
+        { id: "default", label: "默认账号", loggedIn: true },
+        { id: "secondary", label: "第二账号", loggedIn: false },
+      ];
+    if (action === "loginAccount") throw new Error("禁止测试登录");
+    if (action === "submitRequirement")
+      implementationRequested = payload.implement;
+    if (action === "chooseFolder") return second;
+    if (action === "copyText") {
+      copied = payload.text;
+      return true;
+    }
+    return await apply(action, payload, { kick: () => {} });
+  });
+  await page.goto(new URL("./dist/index.html", import.meta.url).href);
+  const click = (name, scope = page) =>
+    scope.getByRole("button", { name, exact: true }).click();
+  const input = name => page.locator('[name="' + name + '"]');
+  const shot = async name => {
+    if (process.env.SHOTS)
+      await page.screenshot({ path: join(process.env.SHOTS, name + ".png") });
+  };
+  await page.locator("h1").getByText("Sample").waitFor();
+  await shot("AgentDesk");
+  await click("Agent 团队");
+  assert.equal(await page.locator(".person .effort-badge").count(), 7);
+  const person = id => page.locator(`.person[data-agent-id="${id}"]`);
+  for (const [name, ids] of [
+    ["决策层", ["tl", "architect"]],
+    ["执行层", ["fullstack", "ux", "review", "content", "refactor"]],
+  ]) {
+    const layer = page
+      .locator(".team-group")
+      .filter({ has: page.getByRole("heading", { name, exact: true }) });
+    const members = await layer
+      .locator(".person")
+      .evaluateAll(cards => cards.map(card => card.dataset.agentId));
+    assert.deepEqual(members.sort(), ids.sort());
+  }
+  for (const { id, name, model, effort } of defaultAgents) {
+    const card = person(id);
+    assert.equal(await card.locator("h3").innerText(), name);
+    if (["fullstack", "refactor", "tl", "review"].includes(id))
+      assert.equal(await card.locator("b").innerText(), model);
+    assert.equal(
+      (await card.locator(".effort-badge__value").innerText()).toLowerCase(),
+      effort
+    );
+  }
+  await shot("AgentDesk-team");
+  const edit = async id => {
+    await person(id).click();
+    await page.locator("dialog select[name=provider]").waitFor();
+  };
+  const save = async () => {
+    await click("保存并同步");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+  };
+  await edit("fullstack");
+  assert.equal(await input("account").inputValue(), "default");
+  await input("account").selectOption("secondary");
+  await shot("AgentDesk-settings");
+  await save();
+  assert.equal(readRoute(root, "fullstack").account, "secondary");
+  await person("fullstack")
+    .getByText(/第二账号/)
+    .waitFor();
+  await edit("fullstack");
+  assert.equal(await input("account").inputValue(), "secondary");
+  await input("account").selectOption("default");
+  await save();
+  assert.equal(readRoute(root, "fullstack").account ?? "default", "default");
+  await edit("fullstack");
+  await input("provider").selectOption("Google");
+  assert.equal(await input("model").inputValue(), "Gemini 4 Hydrogen");
+  assert.equal(await input("effort").inputValue(), "high");
+  assert.equal(await input("effort").locator("option").count(), 4);
+  await input("effort").selectOption("low");
+  await page.getByText(/切换提供商后/).waitFor();
+  assert.equal(readRoute(root, "fullstack").provider, "claude");
+  await save();
+  assert.deepEqual(readRoute(root, "fullstack"), {
+    provider: "gemini",
+    model: "gemini-4-hydrogen-low",
+    effort: "low",
+  });
+  await page.reload();
+  await click("Agent 团队");
+  await edit("fullstack");
+  assert.equal(await input("provider").inputValue(), "Google");
+  assert.equal(await input("effort").inputValue(), "low");
+  await input("provider").selectOption("OpenAI");
+  await input("model").selectOption("GPT-6.2 Sol");
+  await input("effort").selectOption("medium");
+  await save();
+  assert.deepEqual(readRoute(root, "fullstack"), {
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    effort: "medium",
+  });
+  await edit("tl");
+  await page.getByText(/无法切换当前聊天/).waitFor();
+  await click("取消");
+  await edit("ux");
+  assert.equal(await input("model").inputValue(), "Gemini 4 Hydrogen");
+  await input("effort").selectOption("xhigh");
+  await save();
+  assert.equal(readRoute(root, "ux").model, "gemini-4-hydrogen-xhigh");
+  await click("提需求");
+  assert.ok(await input("implement").isDisabled());
+  await click("取消");
+  await click("账号与自动化");
+  await page.getByText("已登录", { exact: true }).waitFor();
+  await page.getByText("未登录", { exact: true }).waitFor();
+  await page.locator(".automation select").selectOption("3");
+  await input("paths").fill("src");
+  await input("files").fill("src/index.js");
+  await input("test").fill("test");
+  assert.ok(
+    await page.getByRole("button", { name: "保存自动化设置" }).isDisabled()
+  );
+  await input("confirmed").check();
+  await click("保存自动化设置");
+  await page.getByText(/已保存 · L3/).waitFor();
+  await page.locator("main").evaluate(main => (main.scrollTop = 0));
+  await shot("AgentDesk-automation");
+  await page.getByLabel(/暂停项目自动化/).check();
+  await click("保存自动化设置");
+  await page.getByText(/已保存 · L3.*已暂停/).waitFor();
+  await click("提需求");
+  assert.ok(await input("implement").isDisabled());
+  await click("取消");
+  await page.getByLabel(/暂停项目自动化/).uncheck();
+  await input("confirmed").check();
+  await click("保存自动化设置");
+  await page.getByText("已保存 · L3", { exact: true }).waitFor();
+  await click("添加项目");
+  await click("选择");
+  await click("添加项目", page.locator("dialog"));
+  await page.getByRole("heading", { name: "Second" }).waitFor();
+  const snap = await apply("snapshot");
+  const projectId = snap.projects.find(a => a.name === "Second").id;
+  assert.deepEqual(
+    (await apply("snapshot", { projectId })).project.agents,
+    snap.project.agents
+  );
+  assert.equal((await apply("snapshot", { projectId })).tasks.length, 0);
+  assert.equal(
+    (await apply("snapshot", { projectId })).project.automation.level,
+    0
+  );
+  assert.equal(snap.project.automation.level, 3);
+  await click("新建任务");
+  await input("title").fill("独立测试任务");
+  await input("description").fill("独立验收");
+  await click("创建任务");
+  await page.getByText("独立测试任务", { exact: true }).click();
+  await input("agentId").selectOption("review");
+  await input("status").selectOption("running");
+  await input("message").fill("开始实测");
+  await click("保存更新");
+  await page.locator(".row .running").waitFor();
+  const [task] = (await apply("snapshot", { projectId })).tasks;
+  assert.equal(task.agentId, "review");
+  await reportEvent(
+    {
+      id: task.id,
+      title: task.title,
+      status: "review",
+      agentId: "review",
+      message: "测试已回报",
+      tokens: 45,
+      requestedEffort: "high",
+      effort: "medium",
+      model: "gpt-6.2-sol",
+    },
+    { projectPath: second }
+  );
+  await page.locator(".row .review").waitFor();
+  await page.getByText("独立测试任务", { exact: true }).click();
+  await page.getByText(/45 tokens/).waitFor();
+  assert.deepEqual(
+    await page.locator(".event-effort .effort-badge__value").allInnerTexts(),
+    ["High", "Medium"]
+  );
+  await click("关闭");
+  await click("项目日报");
+  await click("复制日报");
+  assert.match(copied, /测试已回报/);
+  await click("Agent 团队");
+  await click("添加成员");
+  for (const [k, v] of Object.entries({
+    name: "Test Agent",
+    id: "agent-2",
+  }))
+    await input(k).fill(v);
+  await input("effort").selectOption("xhigh");
+  await save();
+  assert.equal(readRoute(second, "agent-2").effort, "xhigh");
+  await edit("fullstack");
+  await input("provider").selectOption("Anthropic");
+  await save();
+  assert.equal(readRoute(second, "fullstack").provider, "claude");
+  assert.equal(readRoute(root, "fullstack").provider, "codex");
+  await page.getByText("Test Agent", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .locator(".person")
+      .filter({ hasText: "Test Agent" })
+      .locator(".effort-badge__value")
+      .innerText(),
+    "XHigh"
+  );
+  await click("Sample");
+  await page.getByRole("heading", { name: "Sample" }).waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /独立测试任务/);
+  await page.setViewportSize({ width: 1000, height: 660 });
+  await shot("AgentDesk-compact");
+  await click("活动记录");
+  await click("项目设置");
+  await click("接入指南");
+  await click("复制给技术负责人");
+  assert.ok(copied.includes(snap.project.id));
+  assert.ok(copied.includes(snap.project.path));
+  assert.ok(!copied.includes(projectId));
+  await click("任务看板");
+  await page.locator("select[aria-label=状态]").selectOption("done");
+  assert.equal(
+    await page.locator("main").evaluate(e => e.scrollWidth <= e.clientWidth),
+    true
+  );
+  await page.reload();
+  await click("Second");
+  await page
+    .locator(".row")
+    .getByText("独立测试任务", { exact: true })
+    .waitFor();
+  await click("Sample");
+  await page.getByRole("heading", { name: "Sample" }).waitFor();
+  await page.setViewportSize({ width: 1300, height: 850 });
+  await click("提需求");
+  await input("title").fill("在项目日报中按成员筛选");
+  await input("description").fill(
+    "我想查看一位成员当天的交付和待确认事项。打开日报时默认显示全员，切换成员后只显示该成员的工作。"
+  );
+  assert.ok(!(await input("implement").isChecked()));
+  await input("implement").check();
+  await shot("AgentDesk-intake");
+  await click("提交给 Tech Leader");
+  await page
+    .locator("dialog")
+    .getByText("已提交，等待技术负责人接单")
+    .first()
+    .waitFor();
+  assert.equal(
+    (await apply("snapshot", { projectId: snap.project.id })).tasks.filter(
+      t => t.isRequirement
+    ).length,
+    1
+  );
+  assert.equal(implementationRequested, true);
+  assert.deepEqual(errors, []);
+  console.log("UI smoke OK");
+} finally {
+  await browser?.close();
+  rmSync(home, { recursive: true, force: true });
+}
