@@ -1137,3 +1137,118 @@ form label.permission {
 .intake-note .permission {
   margin-top: 12px;
 }
+
+.library-entry,
+.library-meta,
+.library {
+  margin-bottom: 18px;
+}
+.library-entry {
+  width: 100%;
+  padding: 13px 20px;
+  color: var(--accent);
+}
+.library-entry small {
+  margin-right: auto;
+}
+.library-entry:hover {
+  border-color: #b6c1ee;
+}
+.library-meta,
+.library,
+.library-links {
+  overflow-wrap: anywhere;
+}
+.library-meta {
+  padding: 18px 22px;
+}
+.library-meta small {
+  flex-shrink: 0;
+}
+.library-meta p,
+.library-text {
+  margin-top: 10px;
+}
+.library-text {
+  white-space: pre-wrap;
+  line-height: 1.85;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.library,
+.library-links {
+  display: grid;
+  grid-template-columns: minmax(190px, 26%) minmax(0, 1fr);
+}
+.library nav,
+.library article,
+.library-links section {
+  overflow: auto;
+  max-height: max(330px, 55vh);
+}
+.library nav {
+  background: var(--soft);
+  padding: 12px;
+  border-right: 1px solid var(--line);
+}
+.library h3,
+.library nav button {
+  padding: 10px;
+}
+.library nav button {
+  width: 100%;
+  border-radius: 8px;
+}
+.library nav button:hover,
+.library-links button.flex:hover {
+  background: #edf0fb;
+}
+.library nav [aria-current] {
+  background: #e1e6ff;
+  color: var(--accent);
+}
+.library nav small,
+.library-links small {
+  display: block;
+}
+.library article {
+  min-height: 300px;
+  padding: 22px 26px;
+}
+.library-links {
+  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.library-links section {
+  padding: 6px 18px;
+}
+.library-links section > * {
+  width: 100%;
+  padding: 12px 0;
+}
+.library-links section > * + * {
+  border-top: 1px solid var(--line);
+}
+.library-links summary {
+  cursor: pointer;
+}
+.library-links details p {
+  white-space: pre-wrap;
+  margin-top: 6px;
+}
+.library-meta .btn {
+  margin-top: 14px;
+}
+.library-filter {
+  position: sticky;
+  top: -12px;
+  background: var(--soft);
+  padding-bottom: 10px;
+}
+.library-filter input {
+  width: 100%;
+  min-width: 0;
+}
+.library article .link {
+  flex-shrink: 0;
+}

@@ -53,6 +53,7 @@ const pages = [
   ["项目设置", Settings2],
   ["接入指南", Plug],
   ["账号与自动化", SlidersHorizontal],
+  ["项目资料", FolderOpen],
 ];
 const states = {
   todo: "待处理",
@@ -62,29 +63,32 @@ const states = {
   failed: "失败",
   done: "已完成",
 };
-const day = at => {
+const day = (at) => {
   const d = new Date(at);
   return [
     d.getFullYear(),
-    ...[d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")),
+    ...[d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")),
   ].join("-");
 };
 const today = () => day(Date.now());
-const time = at => new Date(at).toTimeString().slice(0, 5);
-const stamp = at =>
-  (day(at) === today() ? "" : day(at).slice(5) + " ") + time(at);
-const source = e =>
-  e.source === "queue"
-    ? "自动派工"
-    : e.kind === "manual"
+const time = (at) => new Date(at).toTimeString().slice(0, 5);
+const stamp = (at) => (day(at) === today() ? "" : day(at).slice(5) + " ") + time(at);
+const source = (e) =>
+  e.source === "project"
+    ? "共享工单"
+    : e.source === "manual"
       ? "手动记录"
-      : e.kind === "snapshot"
-        ? "历史交接"
-        : e.source === "bridge"
-          ? "MCP 派工"
-          : "Agent 回报";
-const shell = s => "'" + s.replaceAll("'", "'\\''") + "'";
-const usage = e =>
+      : e.source === "queue"
+        ? "自动派工"
+        : e.kind === "manual"
+          ? "手动记录"
+          : e.kind === "snapshot"
+            ? "历史交接"
+            : e.source === "bridge"
+              ? "MCP 派工"
+              : "Agent 回报";
+const shell = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
+const usage = (e) =>
   [
     e.tokens != null && e.tokens.toLocaleString() + " tokens",
     e.durationMs != null && (e.durationMs / 1000).toFixed(1) + " 秒",
@@ -156,9 +160,7 @@ function EffortBadge({ value, label = "Effort", empty = "未上报" }) {
       data-effort={value}
     >
       <span className="effort-badge__label">{label}</span>
-      <span className="effort-badge__value">
-        {EFFORT_LABELS[value] ?? empty}
-      </span>
+      <span className="effort-badge__value">{EFFORT_LABELS[value] ?? empty}</span>
     </span>
   );
 }
@@ -197,9 +199,9 @@ function ModelFields({ agent }) {
         : null
       : { entry: catalog[0], effort: "medium" }
   );
-  const providers = [...new Set(catalog.map(c => c.provider))];
+  const providers = [...new Set(catalog.map((c) => c.provider))];
   const entry = selection?.entry;
-  const models = catalog.filter(c => c.provider === entry?.provider);
+  const models = catalog.filter((c) => c.provider === entry?.provider);
   function pick(next) {
     if (!next) return setSelection(null);
     const effort = selection?.effort || agent.effort;
@@ -208,8 +210,7 @@ function ModelFields({ agent }) {
       effort: next.efforts.includes(effort) ? effort : "medium",
     });
   }
-  const route =
-    selection && resolveRoute({ ...entry, effort: selection.effort });
+  const route = selection && resolveRoute({ ...entry, effort: selection.effort });
   const changed = entry && agent.provider && entry.provider !== agent.provider;
   return (
     <section className="routebox">
@@ -220,9 +221,7 @@ function ModelFields({ agent }) {
       {!activeRoute(agent) && agent.id && (
         <p>
           原名册为{" "}
-          {[agent.provider, agent.model, agent.effort]
-            .filter(Boolean)
-            .join(" / ")}
+          {[agent.provider, agent.model, agent.effort].filter(Boolean).join(" / ")}
           。确认并保存后才会启用派工。
         </p>
       )}
@@ -233,12 +232,10 @@ function ModelFields({ agent }) {
             name="provider"
             required
             value={entry?.provider || ""}
-            onChange={e =>
-              pick(catalog.find(c => c.provider === e.target.value))
-            }
+            onChange={(e) => pick(catalog.find((c) => c.provider === e.target.value))}
           >
             {!entry && <option value="">选择提供商</option>}
-            {providers.map(p => (
+            {providers.map((p) => (
               <option key={p}>{p}</option>
             ))}
           </select>
@@ -250,11 +247,9 @@ function ModelFields({ agent }) {
             required
             value={selection?.effort || ""}
             disabled={!entry}
-            onChange={e =>
-              setSelection({ ...selection, effort: e.target.value })
-            }
+            onChange={(e) => setSelection({ ...selection, effort: e.target.value })}
           >
-            {entry?.efforts.map(e => (
+            {entry?.efforts.map((e) => (
               <option key={e} value={e}>
                 {EFFORT_LABELS[e]}
               </option>
@@ -269,9 +264,9 @@ function ModelFields({ agent }) {
           required
           value={entry?.model || ""}
           disabled={!entry}
-          onChange={e => pick(models.find(m => m.model === e.target.value))}
+          onChange={(e) => pick(models.find((m) => m.model === e.target.value))}
         >
-          {models.map(m => (
+          {models.map((m) => (
             <option key={m.id}>{m.model}</option>
           ))}
         </select>
@@ -294,8 +289,7 @@ function ModelFields({ agent }) {
       )}
       {changed && (
         <p className="routewarning">
-          切换提供商后，后续任务将由 {entry.provider}{" "}
-          处理。只发送已获授权的脱敏材料。
+          切换提供商后，后续任务将由 {entry.provider} 处理。只发送已获授权的脱敏材料。
         </p>
       )}
       <p>
@@ -314,8 +308,7 @@ function requirementId() {
   bytes[8] = (bytes[8] & 63) | 128;
   return Array.from(
     bytes,
-    (b, i) =>
-      ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")
+    (b, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")
   ).join("");
 }
 const historicalNames = new Map([
@@ -331,8 +324,7 @@ function teamGroups(agents) {
     custom = [];
   for (const member of agents) {
     if (["tl", "architect"].includes(member.id)) decision.push(member);
-    else if (defaultAgents.some(a => a.id === member.id))
-      execution.push(member);
+    else if (defaultAgents.some((a) => a.id === member.id)) execution.push(member);
     else custom.push(member);
   }
   return [
@@ -353,7 +345,7 @@ const levels = [
   "推送分支并创建 PR",
   "自动合并 PR、部署并验证预发布环境",
 ];
-const rights = n => levels.slice(1, n + 1).join("、");
+const rights = (n) => levels.slice(1, n + 1).join("、");
 function Accounts() {
   const [rows, setRows] = useState([]),
     [busy, setBusy] = useState(false),
@@ -386,10 +378,9 @@ function Accounts() {
         </button>
       </div>
       <p>
-        登录后，在「Agent 团队」中为每位 Claude
-        成员选择账号。登录状态不代表剩余额度。
+        登录后，在「Agent 团队」中为每位 Claude 成员选择账号。登录状态不代表剩余额度。
       </p>
-      {rows.map(a => (
+      {rows.map((a) => (
         <div key={a.id} className="flex account-line">
           <b>{a.id === "secondary" ? "第二账号" : "默认账号"}</b>
           <span className={a.loggedIn ? "enabled" : "unconfigured"}>
@@ -419,11 +410,11 @@ function Automation({ saved, run, busy }) {
   function save(e) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const lines = name =>
+    const lines = (name) =>
       form
         .get(name)
         .split("\n")
-        .map(line => line.trim())
+        .map((line) => line.trim())
         .filter(Boolean);
     const automation = {
       level,
@@ -438,7 +429,7 @@ function Automation({ saved, run, busy }) {
     <form
       className="panel padded automation"
       onSubmit={save}
-      onChange={e => {
+      onChange={(e) => {
         if (e.target.name !== "confirmed") setConfirmed(false);
       }}
     >
@@ -450,7 +441,7 @@ function Automation({ saved, run, busy }) {
       </div>
       <label>
         最高权限
-        <select value={level} onChange={e => setLevel(Number(e.target.value))}>
+        <select value={level} onChange={(e) => setLevel(Number(e.target.value))}>
           {levels.map((title, i) => (
             <option key={i} value={i}>
               L{i} · {title}
@@ -463,7 +454,7 @@ function Automation({ saved, run, busy }) {
         <input
           type="checkbox"
           checked={paused}
-          onChange={e => setPaused(e.target.checked)}
+          onChange={(e) => setPaused(e.target.checked)}
         />
         暂停项目自动化（保存后生效）
       </label>
@@ -491,8 +482,8 @@ function Automation({ saved, run, busy }) {
         </label>
       </div>
       <p>
-        请逐个列出范围内已获授权的文件，勿包含密钥和个人信息。L3
-        起会执行仓库中的 npm 脚本，请先核对脚本内容。
+        请逐个列出范围内已获授权的文件，勿包含密钥和个人信息。L3 起会执行仓库中的 npm
+        脚本，请先核对脚本内容。
       </p>
       <div className="twocol">
         {fields.map(([name, title, hint, min]) => (
@@ -514,22 +505,212 @@ function Automation({ saved, run, busy }) {
             name="confirmed"
             checked={confirmed}
             required
-            onChange={e => setConfirmed(e.target.checked)}
+            onChange={(e) => setConfirmed(e.target.checked)}
           />
           我确认已获授权，可在上述范围内{rights(level)}。
         </label>
       )}
       <div>
-        <button
-          className="btn primary"
-          disabled={busy || (active && !confirmed)}
-        >
+        <button className="btn primary" disabled={busy || (active && !confirmed)}>
           保存自动化设置
         </button>
       </div>
     </form>
   );
 }
+function ProjectLibrary({
+  projectId,
+  bridge,
+  tickets,
+  show,
+  go,
+  run,
+  busy,
+  localCount,
+  open,
+}) {
+  const [path, setPath] = useState("");
+  const docs = bridge?.documents || [];
+  const roles = bridge?.roles || [];
+  const [query, setQuery] = useState("");
+  const [reader, setReader] = useState(null);
+  const request = useRef(0);
+  const term = query.trim().toLowerCase();
+  const matches = docs.filter((d) =>
+    [d.path, d.title].some((value) => value?.toLowerCase().includes(term))
+  );
+  const doc = matches.find((d) => d.path === path) || matches.find((d) => !d.linked);
+  const linked = doc?.linked === true && reader?.path === doc.path;
+  async function selectDoc(next) {
+    const id = ++request.current;
+    setPath(next.path);
+    if (next.linked !== true) {
+      setReader(null);
+      return;
+    }
+    setReader({ path: next.path, loading: true });
+    try {
+      const { content } = await window.desk("readDocument", {
+        projectId,
+        path: next.path,
+      });
+      if (request.current === id) setReader({ path: next.path, content });
+    } catch (error) {
+      if (request.current === id)
+        setReader({ path: next.path, error: error.message || String(error) });
+    }
+  }
+  if (!bridge?.id) {
+    if (bridge?.warning) return <Empty>请修复项目资料后刷新。连接和分享已暂停。</Empty>;
+    return (
+      <section className="panel library-meta">
+        <h2>连接项目资料</h2>
+        <p>
+          读取项目目录中的
+          .agentdesk/，缺失时创建。连接不会自动分享本机历史，也不会执行导入的工单。
+        </p>
+        <button
+          className="btn primary"
+          disabled={busy}
+          onClick={() => run("connectBridge", {})}
+        >
+          <FolderOpen />
+          连接项目资料
+        </button>
+      </section>
+    );
+  }
+  return (
+    <>
+      <section className="panel library-meta">
+        <div className="flex">
+          <h2>{bridge.name}</h2>
+          <small>资料格式 v1</small>
+        </div>
+        <small>项目 ID　{bridge.id}</small>
+        {bridge.description && <div className="library-text">{bridge.description}</div>}
+        <p>
+          用 Git 提交并推送 .agentdesk/ 后，团队可拉取资料与共享工单。
+          账号、模型配置和自动化权限仅在本机生效。打开资料不会执行文件中的指令。
+        </p>
+        {localCount > 0 && !bridge.warning && (
+          <button className="btn" disabled={busy} onClick={() => open("shareHistory")}>
+            分享已有任务摘要
+          </button>
+        )}
+      </section>
+      <div className="panel library">
+        <nav aria-label="项目文档">
+          <div className="library-filter">
+            <h3>
+              文档 · {term ? matches.length + " / " : ""}
+              {docs.length}
+            </h3>
+            <input
+              type="search"
+              aria-label="搜索文档标题或路径"
+              placeholder="搜索标题或路径"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          {matches.map((d) => (
+            <button
+              key={d.path}
+              aria-current={doc?.path === d.path ? "true" : undefined}
+              onClick={() => selectDoc(d)}
+            >
+              <b>{d.title}</b>
+              <small>{d.path}</small>
+            </button>
+          ))}
+        </nav>
+        {doc ? (
+          <article key={doc.path} tabIndex={0} aria-label={doc.title}>
+            <div className="flex">
+              <small>{doc.path} · 只读</small>
+              {doc.linked && (
+                <button
+                  className="link"
+                  disabled={linked && reader.loading}
+                  onClick={() => selectDoc(doc)}
+                >
+                  <RefreshCw />
+                  刷新文档
+                </button>
+              )}
+            </div>
+            {linked && reader.error ? (
+              <div role="alert">{reader.error}</div>
+            ) : (
+              <div className="library-text" dir="auto">
+                {doc.linked
+                  ? !linked
+                    ? "请选择文档"
+                    : reader.loading
+                      ? "正在读取…"
+                      : reader.content || "文档为空"
+                  : doc.content || "文档为空"}
+              </div>
+            )}
+          </article>
+        ) : (
+          <Empty>
+            {!docs.length
+              ? "暂无 Markdown 文档"
+              : !matches.length
+                ? "没有匹配的文档"
+                : "选择左侧文档以读取内容"}
+          </Empty>
+        )}
+      </div>
+      <div className="library-links">
+        <section className="panel">
+          <div className="flex">
+            <h3>共享工单 · {tickets.length}</h3>
+            <button className="link" onClick={() => go(1)}>
+              任务看板 <ArrowRight />
+            </button>
+          </div>
+          {tickets.length ? (
+            tickets.map((t) => (
+              <button className="flex" key={t.id} onClick={() => show(t)}>
+                <span>
+                  {t.title}
+                  <small>{t.id}</small>
+                </span>
+                <Status s={t.status} />
+              </button>
+            ))
+          ) : (
+            <p>还没有共享工单</p>
+          )}
+        </section>
+        <section className="panel">
+          <div className="flex">
+            <h3>项目角色 · {roles.length}</h3>
+            <button className="link" onClick={() => go(2)}>
+              本机团队 <ArrowRight />
+            </button>
+          </div>
+          {roles.length ? (
+            roles.map((r) => (
+              <details key={r.id}>
+                <summary>
+                  {r.name} · {r.id}
+                </summary>
+                <p>{r.description || "暂无职责说明"}</p>
+              </details>
+            ))
+          ) : (
+            <p>尚未记录项目角色</p>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
 function App() {
   const [data, setData] = useState(null),
     [page, setPage] = useState(0),
@@ -549,9 +730,10 @@ function App() {
     search = useRef(),
     main = useRef();
   const { project: p, projects = [], tasks = [] } = data || {},
-    agents = p?.agents || [];
-  const agent = id =>
-    agents.find(a => a.id === id) || {
+    agents = p?.agents || [],
+    tickets = tasks.filter((t) => t.shared);
+  const agent = (id) =>
+    agents.find((a) => a.id === id) || {
       id,
       name: historicalNames.has(id)
         ? historicalNames.get(id) + "（历史 · " + id + "）"
@@ -591,10 +773,9 @@ function App() {
           <p>{a.description}</p>
         </button>
         <button className="personline" onClick={() => go(1, "", a.id)}>
-          {tasks.filter(t => t.agentId === a.id).length} 项任务　·　
+          {tasks.filter((t) => t.agentId === a.id).length} 项任务　·　
           {
-            tasks.filter(t => t.agentId === a.id && t.status === "running")
-              .length
+            tasks.filter((t) => t.agentId === a.id && t.status === "running").length
           }{" "}
           进行中
           <ArrowRight />
@@ -644,15 +825,11 @@ function App() {
           res.project?.id === p?.id &&
           ["submitRequirement", "retryRequirement"].includes(action)
         ) {
-          const root = res.tasks.find(
-            t => t.id === (payload.taskId ?? payload.id)
-          );
+          const root = res.tasks.find((t) => t.id === (payload.taskId ?? payload.id));
           go(1);
           if (root) show(root);
           notify(
-            action === "submitRequirement"
-              ? "已提交给 Tech Leader"
-              : "已重新提交"
+            action === "submitRequirement" ? "已提交给 Tech Leader" : "已重新提交"
           );
           return;
         }
@@ -661,7 +838,7 @@ function App() {
         if (action !== "snapshot")
           notify(
             action === "addTask"
-              ? "已加入本地待办"
+              ? "已加入任务看板"
               : action === "saveAgent"
                 ? "派工设置已保存，下次派工生效"
                 : "已保存"
@@ -687,7 +864,7 @@ function App() {
     const interval = setInterval(() => {
       if (!document.hidden) run();
     }, 2500);
-    const key = e => {
+    const key = (e) => {
       if (e.metaKey && e.key.toLowerCase() === "k" && !modal && p) {
         e.preventDefault();
         go(1);
@@ -709,7 +886,7 @@ function App() {
     setModal(null);
     setError("");
   };
-  const copy = async text => {
+  const copy = async (text) => {
     try {
       await window.desk("copyText", { text });
       notify("已复制到剪贴板");
@@ -717,12 +894,12 @@ function App() {
       setError(String(e));
     }
   };
-  const show = t => open("task", t);
+  const show = (t) => open("task", t);
   const counts = Object.fromEntries(
-    Object.keys(states).map(s => [s, tasks.filter(t => t.status === s).length])
+    Object.keys(states).map((s) => [s, tasks.filter((t) => t.status === s).length])
   );
   const filtered = tasks.filter(
-    t =>
+    (t) =>
       (!owner || owner === t.agentId) &&
       (!status ||
         status === t.status ||
@@ -733,52 +910,50 @@ function App() {
         t.description,
         agent(t.agentId).name,
         t.model,
-        ...t.events.map(e => e.message),
+        ...t.events.map((e) => e.message),
       ]
         .join(" ")
         .toLowerCase()
         .includes(q.trim().toLowerCase())
   );
   const events = tasks
-    .flatMap(t => t.events.map(e => ({ ...e, task: t })))
+    .flatMap((t) => t.events.map((e) => ({ ...e, task: t })))
     .sort((a, b) => b.at.localeCompare(a.at));
   const daily = [
     ...new Map(
       events
-        .filter(e => day(e.at) === date)
+        .filter((e) => day(e.at) === date)
         .reverse()
-        .map(e => [e.task.id, e])
+        .map((e) => [e.task.id, e])
     ).values(),
   ].reverse();
   const report = () =>
     [
       p.name + " · 项目日报  " + date,
       "有更新的任务 " + daily.length + " 项",
-      ...["blocked", "failed", "review", "done", "running", "todo"].flatMap(
-        s => {
-          const rows = daily.filter(e => e.status === s);
-          return rows.length
-            ? [
-                "",
-                states[s] + "  " + rows.length,
-                ...rows.map(
-                  e =>
-                    "• " +
-                    (e.title || e.task.title) +
-                    "（" +
-                    agent(e.agentId).name +
-                    "） " +
-                    e.message
-                ),
-              ]
-            : [];
-        }
-      ),
+      ...["blocked", "failed", "review", "done", "running", "todo"].flatMap((s) => {
+        const rows = daily.filter((e) => e.status === s);
+        return rows.length
+          ? [
+              "",
+              states[s] + "  " + rows.length,
+              ...rows.map(
+                (e) =>
+                  "• " +
+                  (e.title || e.task.title) +
+                  "（" +
+                  agent(e.agentId).name +
+                  "） " +
+                  e.message
+              ),
+            ]
+          : [];
+      }),
     ].join("\n");
   function list(rows, compact = false) {
     return rows.length ? (
       <div className={compact ? "list compact" : "list"}>
-        {rows.map(t => (
+        {rows.map((t) => (
           <button key={t.id} className="row" onClick={() => show(t)}>
             <span className="ellipsis" title={t.title}>
               {t.title}
@@ -826,13 +1001,9 @@ function App() {
               <div className="eventbody">
                 <div className="flex">
                   <b>{agent(e.agentId).name}</b>
-                  <time>
-                    {short ? stamp(e.at) : day(e.at) + " " + time(e.at)}
-                  </time>
+                  <time>{short ? stamp(e.at) : day(e.at) + " " + time(e.at)}</time>
                 </div>
-                {!detail && (
-                  <div className="eventtitle">{e.title || e.task.title}</div>
-                )}
+                {!detail && <div className="eventtitle">{e.title || e.task.title}</div>}
                 <div className="eventnote">
                   <span>{states[e.status]}</span>
                   {"  ·  " + source(e)}
@@ -842,8 +1013,7 @@ function App() {
                   <small>
                     {[
                       e.kind !== "manual" && e.model
-                        ? (e.kind === "dispatch_started" ? "请求模型 " : "") +
-                          e.model
+                        ? (e.kind === "dispatch_started" ? "请求模型 " : "") + e.model
                         : null,
                       usage(e),
                     ]
@@ -861,7 +1031,7 @@ function App() {
       <Empty>暂无活动记录</Empty>
     );
   }
-  const nav = n => {
+  const nav = (n) => {
     const [name, Icon] = pages[n];
     return (
       <button
@@ -884,12 +1054,12 @@ function App() {
       : []),
     ...Array.from(
       new Set([
-        ...agents.map(a => a.id),
+        ...agents.map((a) => a.id),
         ...(id ? [id] : []),
-        ...(all ? tasks.map(t => t.agentId) : []),
-        ...(all ? events.map(e => e.agentId) : []),
+        ...(all ? tasks.map((t) => t.agentId) : []),
+        ...(all ? events.map((e) => e.agentId) : []),
       ])
-    ).map(x => (
+    ).map((x) => (
       <option key={x} value={x}>
         {agent(x).name}
       </option>
@@ -948,17 +1118,19 @@ function App() {
     const level = automation?.level || 0;
     const enabled = level > 0 && !automation.paused;
     const root = current?.isRequirement;
+    const historyOnly = current?.shared && !current.localExecution;
     const retry =
       root &&
+      !historyOnly &&
       !current.executed &&
       ["blocked", "failed"].includes(current.status);
-    const accept = root && current.status === "review";
+    const accept = root && !historyOnly && current.status === "review";
     const lead = agent("tl");
     const ready =
-      activeRoute(lead) && agents.some(a => a.id !== "tl" && activeRoute(a));
-    const parent = tasks.find(t => t.id === current?.parentId);
+      activeRoute(lead) && agents.some((a) => a.id !== "tl" && activeRoute(a));
+    const parent = tasks.find((t) => t.id === current?.parentId);
     const children = (current?.children || [])
-      .map(id => tasks.find(t => t.id === id))
+      .map((id) => tasks.find((t) => t.id === id))
       .filter(Boolean);
     function submit(event) {
       event.preventDefault();
@@ -1019,11 +1191,7 @@ function App() {
           ) : (
             <>
               {parent && (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => show(parent)}
-                >
+                <button type="button" className="link" onClick={() => show(parent)}>
                   返回需求<span className="ellipsis">{parent.title}</span>
                 </button>
               )}
@@ -1033,21 +1201,19 @@ function App() {
               </div>
               <div className="flex">
                 <small>
-                  {agent(current.agentId).name} · {stamp(current.updatedAt)}{" "}
-                  更新
+                  {agent(current.agentId).name} · {stamp(current.updatedAt)} 更新
                 </small>
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => copy(current.id)}
-                >
+                <button type="button" className="link" onClick={() => copy(current.id)}>
                   复制任务 ID <Copy />
                 </button>
               </div>
-              {current.description && (
-                <p className="desc">{current.description}</p>
+              {current.description && <p className="desc">{current.description}</p>}
+              {historyOnly && (
+                <p className="intake-note">
+                  共享历史记录 · 本机只读。导入不会启动派工。
+                </p>
               )}
-              {current.status === "running" && (
+              {!historyOnly && current.status === "running" && (
                 <div className="intake-note" role="status">
                   {current.events.at(-1)?.message || "已排队，等待处理"}
                   <p>进度会自动更新，可关闭窗口后从任务看板查看。</p>
@@ -1056,9 +1222,7 @@ function App() {
               {current.result && (
                 <section>
                   <div className="flex">
-                    <h3>
-                      {retry ? "负责人反馈" : root ? "交付汇总" : "成员交付"}
-                    </h3>
+                    <h3>{retry ? "负责人反馈" : root ? "交付汇总" : "成员交付"}</h3>
                     <button
                       type="button"
                       className="link"
@@ -1090,11 +1254,7 @@ function App() {
                   </label>
                 </>
               )}
-              {accept && (
-                <p>
-                  请核对交付。确认验收只会更新需求状态，不会修改仓库或发布。
-                </p>
-              )}
+              {accept && <p>请核对交付。确认验收将更新工单状态，不会自动发布。</p>}
             </>
           )}
           {(creating || retry) && (
@@ -1108,18 +1268,15 @@ function App() {
                 </span>
               </div>
               <p>
-                负责人兼任需求分析，按需派工并汇总。技术约束与待审交付会按任务传给相关成员。提交会使用项目已配置的模型提供商并消耗额度。请只提交脱敏内容，勿填密钥或个人信息。
+                已连接项目会通过 Git
+                共享需求标题、负责人和阶段。负责人兼任需求分析，按需派工并汇总。技术约束与待审交付会按任务传给相关成员。提交会使用项目已配置的模型提供商并消耗额度。工单可能通过
+                Git 共享，请只提交脱敏内容，勿填密钥或个人信息。
               </p>
               {creating && (
                 <div key={JSON.stringify(automation)}>
                   <label className="permission">
-                    <input
-                      type="checkbox"
-                      name="implement"
-                      disabled={!enabled}
-                    />
-                    本次启用项目自动化 · L{level}{" "}
-                    {automation?.paused && "（已暂停）"}
+                    <input type="checkbox" name="implement" disabled={!enabled} />
+                    本次启用项目自动化 · L{level} {automation?.paused && "（已暂停）"}
                   </label>
                   <p>
                     默认仅生成文本。
@@ -1132,8 +1289,7 @@ function App() {
                   {enabled && (
                     <p>
                       {automation.files?.join("、") || "未指定上下文文件"}
-                      {level >= 2 &&
-                        " · 可修改范围 " + automation.paths.join("、")}
+                      {level >= 2 && " · 可修改范围 " + automation.paths.join("、")}
                     </p>
                   )}
                 </div>
@@ -1151,7 +1307,7 @@ function App() {
                 <h3>子任务</h3>
                 <small>共 {children.length} 项</small>
               </div>
-              {children.map(child => (
+              {children.map((child) => (
                 <button
                   className="intake-child"
                   key={child.id}
@@ -1180,10 +1336,7 @@ function App() {
               {creating ? "取消" : "关闭"}
             </button>
             {(creating || retry || accept) && (
-              <button
-                className="btn primary"
-                disabled={busy || (!accept && !ready)}
-              >
+              <button className="btn primary" disabled={busy || (!accept && !ready)}>
                 {accept
                   ? "确认验收"
                   : retry
@@ -1200,7 +1353,47 @@ function App() {
   }
   function dialog() {
     const { type, item: t } = modal;
-    const active = tasks.find(x => x.id === t.id);
+    const active = tasks.find((x) => x.id === t.id);
+    if (type === "shareHistory") {
+      const local = tasks.filter((task) => !task.shared);
+      return (
+        <Dialog title="分享已有任务摘要" close={close}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              run("shareHistory", { confirmed: true });
+            }}
+          >
+            <p>
+              将本机尚未共享的任务摘要写入 .agentdesk/。提交到 Git 后，仓库成员可查看。
+              请先在任务看板核对标题、描述和进度，移除密钥、个人信息和其他敏感内容。
+            </p>
+            <details>
+              <summary>本机未共享任务 · {local.length} 项</summary>
+              {local.map((task) => (
+                <p key={task.id}>{task.title}</p>
+              ))}
+            </details>
+            <label className="permission">
+              <input type="checkbox" required />
+              我已核对并脱敏，同意分享
+            </label>
+            {error && <div role="alert">{error}</div>}
+            <footer>
+              <button type="button" className="btn" onClick={close}>
+                取消
+              </button>
+              <button
+                className="btn primary"
+                disabled={busy || !local.length || !p.bridge?.id || !!p.bridge.warning}
+              >
+                确认分享
+              </button>
+            </footer>
+          </form>
+        </Dialog>
+      );
+    }
     if (type === "requirement") return requirementDialog(t);
     if (type === "task" && (t.isRequirement || t.parentId))
       return requirementDialog(t, active || t);
@@ -1218,11 +1411,7 @@ function App() {
       const form = ev.currentTarget.form;
       try {
         const path = await window.desk("chooseFolder");
-        if (path) {
-          form.elements.path.value = path;
-          if (!form.elements.name.value)
-            form.elements.name.value = path.split("/").pop();
-        }
+        if (path) form.elements.path.value = path;
       } catch (e) {
         setError(String(e));
       }
@@ -1230,7 +1419,7 @@ function App() {
     function submit(ev) {
       ev.preventDefault();
       const values = Object.fromEntries(new FormData(ev.currentTarget));
-      if (edit && !t.id && agents.some(a => a.id === values.id))
+      if (edit && !t.id && agents.some((a) => a.id === values.id))
         return setError("此成员 ID 已存在");
       run(
         action,
@@ -1268,12 +1457,7 @@ function App() {
               </label>
               <label>
                 项目名称
-                <input
-                  name="name"
-                  maxLength="120"
-                  placeholder="例如，客户服务平台"
-                  required
-                />
+                <input name="name" maxLength="120" placeholder="可选，留空使用目录名" />
               </label>
               <label>
                 团队配置
@@ -1286,7 +1470,9 @@ function App() {
                 </select>
               </label>
               <p>
-                只复制角色和模型配置。任务与活动按目录独立保存，目录中的文件不会被修改。
+                添加时会读取目录中的 .agentdesk/，沿用已有项目名称并导入资料与工单。
+                如果没有资料，将在该目录初始化 .agentdesk/。导入不会执行工单。
+                团队配置用于本机，账号和自动化权限不会随项目导入。
               </p>
             </>
           ) : edit ? (
@@ -1294,12 +1480,7 @@ function App() {
               <div className="twocol">
                 <label>
                   角色名称
-                  <input
-                    name="name"
-                    maxLength="120"
-                    required
-                    defaultValue={t.name}
-                  />
+                  <input name="name" maxLength="120" required defaultValue={t.name} />
                 </label>
                 <label>
                   成员 ID
@@ -1327,17 +1508,19 @@ function App() {
             </>
           ) : (
             <>
+              <p className="intake-note">
+                {p.bridge?.id
+                  ? "工单标题、描述和进度可写入 .agentdesk/，通过 Git 共享。"
+                  : "本机任务可在连接项目资料后分享。"}
+                请勿填写密钥、个人信息或其他敏感内容。
+              </p>
               {task ? (
                 <>
                   <div className="tasktitle">
                     <Status s={t.status} />
                     <h2>{t.title}</h2>
                   </div>
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => copy(t.id)}
-                  >
+                  <button type="button" className="link" onClick={() => copy(t.id)}>
                     {t.id}
                     <Copy />
                   </button>
@@ -1417,7 +1600,7 @@ function App() {
                             t.title,
                             t.description,
                             "任务 ID " + t.id,
-                            ...t.events.map(e =>
+                            ...t.events.map((e) =>
                               [
                                 day(e.at),
                                 time(e.at),
@@ -1437,9 +1620,7 @@ function App() {
                   {timeline([...t.events].reverse(), "detail")}
                 </>
               ) : (
-                <p>
-                  仅记录到本地待办，不会自动派工。需要团队自动处理时请使用「提需求」。请勿填写密钥和个人信息。
-                </p>
+                <p>创建任务不会自动派工。需要团队自动处理时请使用「提需求」。</p>
               )}
             </>
           )}
@@ -1486,7 +1667,7 @@ function App() {
           </button>
         </div>
         <div className="projects">
-          {projects.map(pr => {
+          {projects.map((pr) => {
             const Icon = Folder;
             return (
               <button
@@ -1505,14 +1686,14 @@ function App() {
         {p && (
           <>
             <div className="sideTitle">工作区</div>
-            {[0, 1, 2, 3, 4].map(nav)}
+            {[0, 1, 2, 3, 4, 8].map(nav)}
             <div className="spacer" />
             {[7, 6, 5].map(nav)}
           </>
         )}
         <div className="local">
           <Database />
-          本机存储
+          本机工作区
           <i />
         </div>
       </aside>
@@ -1569,10 +1750,7 @@ function App() {
             {error && !modal && (
               <div role="alert">
                 {error}{" "}
-                <button
-                  className="link"
-                  onClick={() => run("snapshot", {}, true)}
-                >
+                <button className="link" onClick={() => run("snapshot", {}, true)}>
                   重试
                 </button>
               </div>
@@ -1583,10 +1761,7 @@ function App() {
                   <Layers3 />
                   <h1>欢迎使用 AgentDesk</h1>
                   <p>选择一个项目目录，开始管理本地团队。</p>
-                  <button
-                    className="btn primary"
-                    onClick={() => open("project")}
-                  >
+                  <button className="btn primary" onClick={() => open("project")}>
                     <Plus />
                     添加项目
                   </button>
@@ -1616,9 +1791,10 @@ function App() {
                           "点击成员修改模型与 Effort。保存后自动应用于本项目的下次派工。",
                           "按时间查看本地收到的回报和手动更新。",
                           "按本地日期汇总当日有更新的任务，每项取当天最后一条记录。",
-                          "当前项目的本地配置。",
+                          "管理项目名称和本机目录。",
                           "了解自动派工和外部工具接入。",
                           "管理本机 Claude 登录和当前项目的自动化权限。",
+                          "在 .agentdesk/ 中查看使用指南、项目进度和工单记录。",
                         ][page]
                       }
                     </p>
@@ -1642,8 +1818,36 @@ function App() {
                     </button>
                   )}
                 </div>
+                {(page === 0 || page === 8) && p.bridge?.warning && (
+                  <div role="alert">
+                    <TriangleAlert /> {p.bridge.warning}
+                  </div>
+                )}
+                {page === 8 && (
+                  <ProjectLibrary
+                    key={p.id}
+                    projectId={p.id}
+                    bridge={p.bridge}
+                    tickets={tickets}
+                    localCount={tasks.length - tickets.length}
+                    show={show}
+                    go={go}
+                    run={run}
+                    busy={busy}
+                    open={open}
+                  />
+                )}
                 {page === 0 && (
                   <>
+                    <button className="panel flex library-entry" onClick={() => go(8)}>
+                      <FolderOpen />
+                      <b>查看项目资料</b>
+                      <small>
+                        {p.bridge?.documents?.length || 0} 份文档　·　
+                        {tickets.length} 项共享工单
+                      </small>
+                      <ChevronRight />
+                    </button>
                     <div className="metrics">
                       {[
                         ["todo", "待处理", CircleDashed],
@@ -1701,13 +1905,13 @@ function App() {
                           ref={search}
                           placeholder="搜索标题、ID 或记录"
                           value={q}
-                          onChange={e => setQ(e.target.value)}
+                          onChange={(e) => setQ(e.target.value)}
                         />
                       </div>
                       <select
                         aria-label="状态"
                         value={status}
-                        onChange={e => setStatus(e.target.value)}
+                        onChange={(e) => setStatus(e.target.value)}
                       >
                         <option value="">全部状态</option>
                         {Object.entries(states).map(([s, n]) => (
@@ -1720,7 +1924,7 @@ function App() {
                       <select
                         aria-label="负责人"
                         value={owner}
-                        onChange={e => setOwner(e.target.value)}
+                        onChange={(e) => setOwner(e.target.value)}
                       >
                         {people(true)}
                       </select>
@@ -1758,19 +1962,15 @@ function App() {
                       <select
                         aria-label="成员"
                         value={owner}
-                        onChange={e => setOwner(e.target.value)}
+                        onChange={(e) => setOwner(e.target.value)}
                       >
                         {people(true)}
                       </select>
                     </div>
                     {timeline(
-                      events
-                        .filter(e => !owner || e.agentId === owner)
-                        .slice(0, 200)
+                      events.filter((e) => !owner || e.agentId === owner).slice(0, 200)
                     )}
-                    <p>
-                      最多显示最近 200 条匹配记录。未接入的会话不会出现在这里。
-                    </p>
+                    <p>最多显示最近 200 条匹配记录。未接入的会话不会出现在这里。</p>
                   </div>
                 )}
                 {page === 4 && (
@@ -1783,37 +1983,29 @@ function App() {
                         aria-label="日报日期"
                         type="date"
                         value={date}
-                        onChange={e => setDate(e.target.value || today())}
+                        onChange={(e) => setDate(e.target.value || today())}
                       />
                     </div>
                     {daily.length ? (
-                      [
-                        "blocked",
-                        "failed",
-                        "review",
-                        "done",
-                        "running",
-                        "todo",
-                      ].map(s => {
-                        const group = daily.filter(e => e.status === s);
-                        return group.length ? (
-                          <section key={s} className="group">
-                            <Status s={s} />
-                            {group.map(e => (
-                              <button
-                                key={e.task.id}
-                                onClick={() => show(e.task)}
-                              >
-                                <b>{e.title || e.task.title}</b>
-                                <p>
-                                  {agent(e.agentId).name}　·　{time(e.at)}　{" "}
-                                  {e.message}
-                                </p>
-                              </button>
-                            ))}
-                          </section>
-                        ) : null;
-                      })
+                      ["blocked", "failed", "review", "done", "running", "todo"].map(
+                        (s) => {
+                          const group = daily.filter((e) => e.status === s);
+                          return group.length ? (
+                            <section key={s} className="group">
+                              <Status s={s} />
+                              {group.map((e) => (
+                                <button key={e.task.id} onClick={() => show(e.task)}>
+                                  <b>{e.title || e.task.title}</b>
+                                  <p>
+                                    {agent(e.agentId).name}　·　{time(e.at)}　{" "}
+                                    {e.message}
+                                  </p>
+                                </button>
+                              ))}
+                            </section>
+                          ) : null;
+                        }
+                      )
                     ) : (
                       <Empty>当天没有记录</Empty>
                     )}
@@ -1822,7 +2014,7 @@ function App() {
                 {page === 5 && (
                   <form
                     className="panel padded"
-                    onSubmit={e => {
+                    onSubmit={(e) => {
                       e.preventDefault();
                       run("updateProject", {
                         name: e.currentTarget.elements.name.value,
@@ -1843,12 +2035,13 @@ function App() {
                       <input readOnly value={p.path} />
                     </label>
                     <label>
-                      项目 ID
+                      本机项目 ID
                       <input readOnly value={p.id} />
                     </label>
                     <p>
-                      数据保存在本机 ~/Library/Application
-                      Support/AgentDesk。添加另一个项目时，可复制当前团队。各项目的任务、回报和日报单独保存。
+                      连接项目资料后，修改名称会同步更新 .agentdesk/
+                      中的项目清单，可通过 Git 共享。 本机项目
+                      ID、账号、模型和自动化权限独立保存。
                     </p>
                     <div>
                       <button className="btn primary">保存设置</button>
@@ -1874,7 +2067,7 @@ function App() {
                       和至少一位其他成员。点击「提需求」提交脱敏内容，负责人会自动拆分、派工并汇总。打开需求即可查看子任务、回答问题和验收交付。调用模型会消耗额度。默认只生成文本。如需操作仓库，请先配置「账号与自动化」，再在提交时勾选授权。
                     </p>
                     <p>
-                      「新建任务」只记录本地待办。如需外部工具接单和回报，可按以下步骤接入。
+                      「新建任务」记录手动待办，不会自动派工。如需外部工具接单和回报，可按以下步骤接入。
                     </p>
                     <div className="flex">
                       <h2>1　让负责人读取待办</h2>

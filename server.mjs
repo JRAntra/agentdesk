@@ -9,6 +9,9 @@ import { kick } from "./worker.mjs";
 const actions = new Set([
   "snapshot",
   "addProject",
+  "connectBridge",
+  "shareHistory",
+  "readDocument",
   "updateProject",
   "saveAgent",
   "saveAutomation",
@@ -36,9 +39,7 @@ function local(host) {
 
 export function createDeskServer(token, handle = apply) {
   if (typeof token !== "string" || !/^[!-~]{32,512}$/.test(token))
-    throw new Error(
-      "AGENT_DESK_TOKEN 须为 32 至 512 位可打印 ASCII 字符，不含空格"
-    );
+    throw new Error("AGENT_DESK_TOKEN 须为 32 至 512 位可打印 ASCII 字符，不含空格");
   const expected = Buffer.from("Bearer " + token);
   return createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
@@ -56,10 +57,7 @@ export function createDeskServer(token, handle = apply) {
       try {
         const { host, origin, authorization } = req.headers;
         // A forwarded local port may differ from the server's listening port.
-        if (
-          !local(host) ||
-          (origin !== undefined && origin !== "http://" + host)
-        )
+        if (!local(host) || (origin !== undefined && origin !== "http://" + host))
           return fail(403);
         if (req.url !== "/api") {
           const file = files.get(req.url);
@@ -85,13 +83,9 @@ export function createDeskServer(token, handle = apply) {
         )
           return fail(403);
         const actual = Buffer.from(authorization || "");
-        if (
-          actual.length !== expected.length ||
-          !timingSafeEqual(actual, expected)
-        )
+        if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
           return fail(401);
-        if (req.headers["content-type"] !== "application/json")
-          return fail(415);
+        if (req.headers["content-type"] !== "application/json") return fail(415);
         if (Number(req.headers["content-length"]) > limit) return fail(413);
         const chunks = [];
         let size = 0;
@@ -120,13 +114,9 @@ export function createDeskServer(token, handle = apply) {
   );
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT ?? 4317);
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new Error("PORT 无效");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT 无效");
   const supplied = process.env.AGENT_DESK_TOKEN;
   delete process.env.AGENT_DESK_TOKEN;
   if (supplied === undefined && !process.stdout.isTTY)

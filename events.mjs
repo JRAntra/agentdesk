@@ -9,23 +9,19 @@ import { fileURLToPath } from "node:url";
 const statuses = ["todo", "running", "blocked", "review", "done", "failed"];
 const providers = ["OpenAI", "Anthropic", "Google"];
 const identifier = /^[a-zA-Z0-9_.:-]{1,120}$/;
-export const sensitive =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:ant-|proj-)?|AIza|gh[pousr]_|github_pat_|ya29\.)[\w.-]{16,}|\bBearer\s+\S+|(?:api[_-]?key|password|client_secret|access_token|refresh_token|cookie)\s*["']?\s*[:=]\s*["']?[^\s"',}]{5,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
-
+import { sensitive } from "./privacy.mjs";
+export { sensitive };
+import { publish } from "./bridge.mjs";
 function summary(value, limit) {
   if (typeof value !== "string" || sensitive.test(value))
     throw new Error("Provide a short, sanitized title and message.");
   const normalized = value.trim().replace(/\s+/gu, " ");
-  if (
-    !normalized ||
-    normalized.length > limit ||
-    /[\p{Cc}\p{Cf}]/u.test(normalized)
-  )
+  if (!normalized || normalized.length > limit || /[\p{Cc}\p{Cf}]/u.test(normalized))
     throw new Error("Provide a short, sanitized title and message.");
   return normalized;
 }
 
-export const eventTitle = value => summary(value, 120);
+export const eventTitle = (value) => summary(value, 120);
 
 export function agentDeskHome() {
   return (
@@ -61,15 +57,12 @@ export async function reportEvent(
     ![id, agentId, model, kind].every(
       (value, index) =>
         (index >= 2 && value === undefined) ||
-        (typeof value === "string" &&
-          identifier.test(value) &&
-          !sensitive.test(value))
+        (typeof value === "string" && identifier.test(value) && !sensitive.test(value))
     ) ||
     !statuses.includes(status) ||
     (provider !== undefined && !providers.includes(provider)) ||
     ![tokens, durationMs].every(
-      value =>
-        value === undefined || (Number.isSafeInteger(value) && value >= 0)
+      (value) => value === undefined || (Number.isSafeInteger(value) && value >= 0)
     ) ||
     !["bridge", "report"].includes(source)
   ) {
@@ -91,30 +84,21 @@ export async function reportEvent(
     kind,
     source,
   };
-  const file = join(
-    agentDeskHome(),
-    "events",
-    projectId(projectPath) + ".jsonl"
-  );
+  publish(realpathSync(projectPath), event, { kind: "report" });
+  const file = join(agentDeskHome(), "events", projectId(projectPath) + ".jsonl");
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   await appendFile(file, JSON.stringify(event) + "\n", { mode: 0o600 });
   return id;
 }
 
 async function main(args) {
-  if (
-    args.length !== 0 &&
-    (args.length !== 2 || args[0] !== "--project" || !args[1])
-  )
-    throw new Error(
-      "Usage: node tools/agent-desk/events.mjs [--project /path] < event.json"
-    );
+  if (args.length !== 0 && (args.length !== 2 || args[0] !== "--project" || !args[1]))
+    throw new Error("Usage: node events.mjs [--project /path] < event.json");
   let raw = "";
   process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) {
     raw += chunk;
-    if (raw.length > 4096)
-      throw new Error("Event input exceeds 4096 characters.");
+    if (raw.length > 4096) throw new Error("Event input exceeds 4096 characters.");
   }
   let input;
   try {
@@ -128,16 +112,12 @@ async function main(args) {
   process.stdout.write(JSON.stringify({ id }) + "\n");
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     await main(process.argv.slice(2));
   } catch (error) {
     process.stderr.write(
-      (error.code ? "Could not write the AgentDesk event." : error.message) +
-        "\n"
+      (error.code ? "Could not write the AgentDesk event." : error.message) + "\n"
     );
     process.exitCode = 1;
   }

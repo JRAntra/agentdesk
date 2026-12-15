@@ -1,3 +1,4 @@
+import { boundProject, publish } from "./bridge.mjs";
 import { authorize, policyFor, check } from "./policy.mjs";
 import { randomUUID } from "node:crypto";
 import { optionalEffort } from "./effort.mjs";
@@ -73,6 +74,27 @@ function record(db, row, message, after, metadata) {
     description: row.updated ? undefined : row.description,
     ...metadata,
   };
+  const link = boundProject(db, row.project);
+  if (link) {
+    // Never copy raw prompts, patches, absolute paths, answers or account metadata.
+    const state = event.status;
+    const publicMessage = {
+      running: "处理中",
+      blocked: "需要确认",
+      review: "等待验收",
+      failed: "执行未完成",
+      done: "已验收",
+    }[state];
+    publish(
+      link.path,
+      { ...event, message: publicMessage, description: "" },
+      {
+        expectedProject: link.expectedProject,
+        kind: row.parent ? "subtask" : "requirement",
+        parentId: row.parent ?? undefined,
+      }
+    );
+  }
   db.prepare("INSERT INTO changes VALUES(?,?,?)").run(
     row.project,
     row.id,
@@ -90,12 +112,9 @@ function insert(db, project, id, parent, agentId, title, description, state) {
 
 export function enqueue(db, project, tasks, payload, retry) {
   const id = retry ? payload.taskId : payload.id;
-  if (
-    typeof id !== "string" ||
-    !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)
-  )
+  if (typeof id !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id))
     throw new Error("无效需求 ID");
-  const task = tasks.find(t => t.id === id);
+  const task = tasks.find((t) => t.id === id);
   const row = get(db, project.id, id);
   let title, description, message;
   if (retry) {
@@ -112,12 +131,7 @@ export function enqueue(db, project, tasks, payload, retry) {
     title = eventTitle(clean(payload.title, 100));
     description = clean(payload.description ?? "", 4000);
     if (row || task) {
-      if (
-        row &&
-        !row.parent &&
-        row.title === title &&
-        row.description === description
-      )
+      if (row && !row.parent && row.title === title && row.description === description)
         return;
       throw new Error("需求 ID 已被使用");
     }
@@ -130,6 +144,7 @@ export function enqueue(db, project, tasks, payload, retry) {
     !Object.entries(routes).some(([role, r]) => role !== "tl" && !r.error)
   )
     throw new Error("请先配置技术负责人和至少一位其他成员的派工设置");
+  authorize(db, project.id, id, payload.implement === true && !retry, routes, retry);
   if (retry) {
     const messages = JSON.parse(row.messages);
     if (message) messages.push(message);
@@ -149,27 +164,21 @@ export function enqueue(db, project, tasks, payload, retry) {
       "已提交，等待技术负责人接单"
     );
   }
-  authorize(
-    db,
-    project.id,
-    id,
-    payload.implement === true && !retry,
-    routes,
-    retry
-  );
   const providers = Object.fromEntries(
     Object.entries(routes)
       .filter(([, r]) => !r.error)
       .map(([role, r]) => [role, r.provider])
   );
-  db.prepare(
-    "UPDATE requirements SET providers=? WHERE project=? AND id=?"
-  ).run(JSON.stringify(providers), project.id, id);
+  db.prepare("UPDATE requirements SET providers=? WHERE project=? AND id=?").run(
+    JSON.stringify(providers),
+    project.id,
+    id
+  );
   return id;
 }
 
 export function kickFailed(projectId, id) {
-  write(db => {
+  write((db) => {
     const row = get(db, projectId, id);
     if (row?.state === "queued")
       close(db, row, "failed", "无法启动派工，请检查安装后重试");
@@ -184,6 +193,7 @@ export function attachRequirements(db, projectId, tasks) {
     .iterate(projectId)) {
     const task = tasks.get(row.id);
     if (!task) continue;
+    task.localExecution = true;
     task.result = ["queued", "running"].includes(row.state) ? "" : row.result;
     if (row.parent) {
       task.parentId = row.parent;
@@ -199,7 +209,7 @@ export function attachRequirements(db, projectId, tasks) {
 
 export function claim(projectId, id) {
   const token = randomUUID();
-  return write(db => {
+  return write((db) => {
     if (
       !db
         .prepare(
@@ -218,8 +228,7 @@ export function claim(projectId, id) {
       projectId,
       id,
       token,
-      path: db.prepare("SELECT path FROM projects WHERE id=?").get(projectId)
-        .path,
+      path: db.prepare("SELECT path FROM projects WHERE id=?").get(projectId).path,
       title: row.title,
       description: row.description,
       previousResult: row.result,
@@ -247,12 +256,7 @@ export function heartbeat({ projectId, id, token }) {
 
 function owned(db, job) {
   const row = get(db, job.projectId, job.id);
-  if (
-    !row ||
-    !job.token ||
-    row.token !== job.token ||
-    row.deadline <= Date.now()
-  )
+  if (!row || !job.token || row.token !== job.token || row.deadline <= Date.now())
     throw new Error("任务执行权已失效");
   return row;
 }
@@ -260,6 +264,7 @@ function owned(db, job) {
 export function permission(job, start = false) {
   const db = connect();
   owned(db, job);
+  boundProject(db, job.projectId);
   const policy = policyFor(db, job.projectId);
   check(
     job.revision &&
@@ -271,9 +276,7 @@ export function permission(job, start = false) {
   if (start)
     check(
       db
-        .prepare(
-          "UPDATE permits SET started=1 WHERE project=? AND id=? AND started=0"
-        )
+        .prepare("UPDATE permits SET started=1 WHERE project=? AND id=? AND started=0")
         .run(job.projectId, job.id).changes === 1,
       "已开始执行，请勿重复派工"
     );
@@ -281,14 +284,13 @@ export function permission(job, start = false) {
 }
 
 export function progress(job, message) {
-  write(db => record(db, owned(db, job), clean(message, 4000)));
+  write((db) => record(db, owned(db, job), clean(message, 4000)));
 }
 
 export function recordStage(job, stage) {
-  write(db => {
+  write((db) => {
     const root = owned(db, job);
-    const { id, agentId, status, provider, kind, model, tokens, durationMs } =
-      stage;
+    const { id, agentId, status, provider, kind, model, tokens, durationMs } = stage;
     const row = id === root.id ? root : get(db, root.project, id);
     if (
       !row ||
@@ -298,14 +300,14 @@ export function recordStage(job, stage) {
       status !== "running" ||
       !["OpenAI", "Anthropic", "Google"].includes(provider) ||
       ![model, kind].every(
-        v =>
+        (v) =>
           v === undefined ||
           (typeof v === "string" &&
             /^[a-zA-Z0-9_.:-]{1,120}$/.test(v) &&
             !sensitive.test(v))
       ) ||
       ![tokens, durationMs].every(
-        v => v === undefined || (Number.isSafeInteger(v) && v >= 0)
+        (v) => v === undefined || (Number.isSafeInteger(v) && v >= 0)
       )
     )
       throw new Error("无效派工事件");
@@ -322,7 +324,7 @@ export function recordStage(job, stage) {
 }
 
 export function startChildren(job, children) {
-  write(db => {
+  write((db) => {
     for (const childSpec of children) {
       const { agentId, title, brief, id: oldId } = childSpec;
       const row = owned(db, job);
@@ -368,8 +370,7 @@ export function startChildren(job, children) {
 }
 
 function close(db, row, state, result) {
-  if (!["review", "failed", "blocked"].includes(state))
-    throw new Error("无效交付状态");
+  if (!["review", "failed", "blocked"].includes(state)) throw new Error("无效交付状态");
   result = clean(result, 24000);
   db.prepare(
     "UPDATE requirements SET state=?,token=NULL,deadline=NULL,result=? WHERE project=? AND id=?"
@@ -382,7 +383,7 @@ function close(db, row, state, result) {
 }
 
 export function finishChild(job, id, status, result) {
-  write(db => {
+  write((db) => {
     owned(db, job);
     const child = get(db, job.projectId, id);
     if (child?.parent !== job.id || child.state !== "running")
@@ -398,21 +399,18 @@ function end(db, row, status, result) {
     )
     .all(row.project, row.id);
   if (active.length && status === "review") throw new Error("仍有子任务执行中");
-  for (const child of active)
-    close(db, child, "failed", "执行中断，请核对后重试");
+  for (const child of active) close(db, child, "failed", "执行中断，请核对后重试");
   close(db, row, status, result);
 }
 
 export function finish(job, status, result) {
-  write(db => end(db, owned(db, job), status, result));
+  write((db) => end(db, owned(db, job), status, result));
 }
 
 export function recover() {
-  return write(db => {
+  return write((db) => {
     for (const row of db
-      .prepare(
-        "SELECT * FROM requirements WHERE state='running' AND deadline<=?"
-      )
+      .prepare("SELECT * FROM requirements WHERE state='running' AND deadline<=?")
       .all(Date.now()))
       end(db, row, "failed", "执行中断，请核对已有交付后重试");
     return db

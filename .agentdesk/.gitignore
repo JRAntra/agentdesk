@@ -1,0 +1,4 @@
+.lock-*
+.tmp-*
+local/
+.DS_Store

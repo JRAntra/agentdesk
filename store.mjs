@@ -1,12 +1,16 @@
+import {
+  initialize,
+  readDocument,
+  readBridge,
+  publish,
+  editProject,
+  boundProject,
+  binding,
+} from "./bridge.mjs";
 import { accountStatus, loginAccount } from "./accounts.mjs";
 import { validate, policyFor } from "./policy.mjs";
 import { kick as startWorker } from "./worker.mjs";
-import {
-  initQueue,
-  attachRequirements,
-  enqueue,
-  kickFailed,
-} from "./queue.mjs";
+import { initQueue, attachRequirements, enqueue, kickFailed } from "./queue.mjs";
 import { sensitive } from "./events.mjs";
 import { resolveRoute, routingKey } from "./catalog.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -30,31 +34,19 @@ import { defaultAgents, upgradeRoster, consolidate } from "./roles.mjs";
 const home =
   process.env.AGENT_DESK_HOME ||
   join(homedir(), "Library", "Application Support", "AgentDesk");
-const statuses = new Set([
-  "todo",
-  "running",
-  "blocked",
-  "review",
-  "done",
-  "failed",
-]);
+const statuses = new Set(["todo", "running", "blocked", "review", "done", "failed"]);
 const chunkSize = 64 * 1024;
 let database;
 
 function field(value, max, required = true) {
   if (!required && value == null) return "";
-  if (
-    typeof value !== "string" ||
-    value.length > max ||
-    (required && !value.trim())
-  )
+  if (typeof value !== "string" || value.length > max || (required && !value.trim()))
     throw new Error("请检查必填项和输入长度");
   return value.trim();
 }
 
 function addProject(db, { name, path, projectId, template = "default" }) {
-  if (!["default", "empty", "copy"].includes(template))
-    throw new Error("未知模板");
+  if (!["default", "empty", "copy"].includes(template)) throw new Error("未知模板");
   try {
     if (!isAbsolute(path)) throw new Error();
     path = realpathSync(path);
@@ -65,8 +57,7 @@ function addProject(db, { name, path, projectId, template = "default" }) {
   const id = createHash("sha256").update(path).digest("hex").slice(0, 20);
   if (db.prepare("SELECT 1 FROM projects WHERE id=?").get(id))
     throw new Error("项目目录已注册");
-  let roles =
-    typeof defaultAgents === "function" ? defaultAgents() : defaultAgents;
+  let roles = typeof defaultAgents === "function" ? defaultAgents() : defaultAgents;
   if (template === "copy") {
     const origin = db
       .prepare("SELECT agents FROM projects WHERE id=?")
@@ -74,11 +65,21 @@ function addProject(db, { name, path, projectId, template = "default" }) {
     if (!origin) throw new Error("来源项目不存在");
     roles = JSON.parse(origin.agents);
   }
+  roles = template === "empty" ? [] : roles;
+  const meta = initialize(path, name, roles);
+  if (!meta.created) {
+    const defaults = new Map(defaultAgents.map((a) => [a.id, a]));
+    roles = meta.roles.map((r) => ({
+      ...(defaults.get(r.id) ?? { provider: "", model: "" }),
+      ...r,
+    }));
+  }
+  db.prepare("INSERT INTO projectLinks VALUES(?,?)").run(id, meta.id);
   db.prepare("INSERT INTO projects VALUES(?,?,?,?)").run(
     id,
-    field(name, 120),
+    field(meta.name, 120),
     path,
-    JSON.stringify(template === "empty" ? [] : roles)
+    JSON.stringify(roles)
   );
   return id;
 }
@@ -91,6 +92,7 @@ export function connect() {
     db.exec(`PRAGMA busy_timeout=3000;
       BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT,path TEXT UNIQUE,agents TEXT);
+      CREATE TABLE IF NOT EXISTS projectLinks(project TEXT PRIMARY KEY,bridgeId TEXT);
       CREATE TABLE IF NOT EXISTS changes(project TEXT, task TEXT, data TEXT);
       CREATE INDEX IF NOT EXISTS by_project ON changes(project);`);
     initQueue(db);
@@ -162,21 +164,14 @@ function* linesOf(fd) {
     }
   }
   for (let offset = 0; offset < size;) {
-    const count = readSync(
-      fd,
-      chunk,
-      0,
-      Math.min(size - offset, chunkSize),
-      offset
-    );
+    const count = readSync(fd, chunk, 0, Math.min(size - offset, chunkSize), offset);
     if (!count) throw new Error("读取日志时文件已改变");
     offset += count;
     const bytes = chunk.subarray(0, count);
     for (let start = 0; start < count;) {
       const newline = bytes.indexOf(10, start);
       const end = newline < 0 ? count : newline;
-      if (length + end - start <= line.length)
-        bytes.copy(line, length, start, end);
+      if (length + end - start <= line.length) bytes.copy(line, length, start, end);
       length += end - start;
       if (newline < 0) break;
       if (length && length <= line.length) yield decode();
@@ -217,9 +212,7 @@ function* journal(projectId) {
           provider: field(row.provider, 128, false) || undefined,
           kind: field(row.kind, 128, false) || undefined,
           tokens: Number.isFinite(row.tokens) ? row.tokens : undefined,
-          durationMs: Number.isFinite(row.durationMs)
-            ? row.durationMs
-            : undefined,
+          durationMs: Number.isFinite(row.durationMs) ? row.durationMs : undefined,
         };
       } catch {
         /* An incomplete or invalid record must not hide other tasks. */
@@ -233,20 +226,31 @@ function* journal(projectId) {
   }
 }
 
-function* records(db, projectId) {
-  yield* journal(projectId);
+function* records(db, projectId, tickets) {
+  const seen = new Map();
+  function note(row) {
+    if (!seen.has(row.id)) seen.set(row.id, new Set());
+    seen.get(row.id).add(row.at);
+    return row;
+  }
+  for (const row of journal(projectId)) yield note(row);
   for (const { data } of db
     .prepare("SELECT data FROM changes WHERE project=? ORDER BY rowid")
     .iterate(projectId)) {
     const row = JSON.parse(data);
     row.manual = row.source !== "queue" || row.kind === "manual";
-    yield row;
+    yield note(row);
   }
+  for (const ticket of tickets)
+    for (const e of ticket.events) {
+      if (!seen.get(ticket.id)?.has(e.at))
+        yield { ...e, description: ticket.description };
+    }
 }
 
-function tasksFor(db, projectId, pendingOnly) {
+function tasksFor(db, projectId, pendingOnly, tickets = []) {
   const tasks = new Map();
-  for (const row of records(db, projectId)) {
+  for (const row of records(db, projectId, tickets)) {
     let task = tasks.get(row.id);
     if (!task) {
       task = { id: row.id, events: [], description: "" };
@@ -279,10 +283,7 @@ function tasksFor(db, projectId, pendingOnly) {
         manual,
         ...event
       } of task.events) {
-        if (
-          task.agentId !== agentId ||
-          (provider && provider !== task.provider)
-        ) {
+        if (task.agentId !== agentId || (provider && provider !== task.provider)) {
           delete task.model;
           delete task.provider;
         }
@@ -306,32 +307,96 @@ function tasksFor(db, projectId, pendingOnly) {
         };
       }
     }
-  if (!pendingOnly) attachRequirements(db, projectId, tasks);
-  return [...tasks.values()].sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt)
-  );
+  if (!pendingOnly) {
+    attachRequirements(db, projectId, tasks);
+    for (const ticket of tickets) {
+      const task = tasks.get(ticket.id);
+      if (!task) continue;
+      task.shared = true;
+      if (!task.description) task.description = ticket.description;
+      if (ticket.kind === "requirement") {
+        task.isRequirement = true;
+        task.children ??= [];
+      }
+      if (ticket.parentId) {
+        task.parentId = ticket.parentId;
+        const parent = tasks.get(ticket.parentId);
+        if (parent) {
+          parent.children ??= [];
+          if (!parent.children.includes(ticket.id)) parent.children.push(ticket.id);
+        }
+      }
+    }
+  }
+  return [...tasks.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 function execute(db, action, payload, dispatch) {
   let { projectId } = payload;
   if (action === "addProject") projectId = addProject(db, payload);
-  const projects = db
-    .prepare("SELECT id,name,path FROM projects ORDER BY rowid")
-    .all();
+  const projects = db.prepare("SELECT id,name,path FROM projects ORDER BY rowid").all();
   if (action === "snapshot" && projectId == null) {
     if (!projects.length) return { projects, project: null, tasks: [] };
     projectId = projects[0].id;
   }
-  const selected = projects.find(p => p.id === projectId);
+  const selected = projects.find((p) => p.id === projectId);
   if (!selected) throw new Error("项目不存在");
   const agents = JSON.parse(
     db.prepare("SELECT agents FROM projects WHERE id=?").get(projectId).agents
   );
-  let tasks = tasksFor(db, projectId, action === "pending");
+  if (action === "connectBridge" && !binding(db, projectId)) {
+    const meta = initialize(selected.path, selected.name, agents);
+    db.prepare("INSERT INTO projectLinks VALUES(?,?)").run(projectId, meta.id);
+  }
+  if (action === "readDocument") {
+    const bound = boundProject(db, projectId);
+    if (!bound) throw Error("项目未连接");
+    return readDocument(bound.path, payload.path);
+  }
+  let bridge,
+    tickets = [],
+    link;
+  function refresh() {
+    link = boundProject(db, projectId);
+    if (link) {
+      ({ bridge, tickets } = readBridge(link.path, {
+        ticketsOnly: action === "pending",
+      }));
+      selected.name = bridge.name;
+    }
+  }
+  try {
+    refresh();
+  } catch (e) {
+    if (action !== "snapshot") throw e;
+    bridge = {
+      warning: "项目资料暂不可用，请检查清单、文件权限、项目路径或 Git 冲突。",
+      documents: [],
+      roles: [],
+    };
+  }
+  let tasks = tasksFor(db, projectId, action === "pending", tickets);
+  function saveRow(row, old) {
+    if (link) {
+      if (old?.shared && (old.isRequirement || old.parentId) && !old.localExecution)
+        throw Error("别处执行的需求只读，请由原执行者验收");
+      publish(link.path, row, {
+        expectedProject: link.expectedProject,
+        expectedAt: old?.updatedAt,
+        history: old?.events ?? [],
+      });
+    } else {
+      db.prepare("INSERT INTO changes VALUES(?,?,?)").run(
+        projectId,
+        row.id,
+        JSON.stringify(row)
+      );
+    }
+  }
   switch (action) {
     case "pending":
       return tasks
-        .filter(t => t.status === "todo")
+        .filter((t) => t.status === "todo")
         .map(({ id, title, description, agentId, updatedAt }) => ({
           id,
           title,
@@ -339,15 +404,39 @@ function execute(db, action, payload, dispatch) {
           agentId,
           updatedAt,
         }));
+    case "shareHistory": {
+      if (payload.confirmed !== true || !link) throw Error("请先连接并确认分享");
+      for (const task of tasks.filter((t) => !t.shared)) {
+        const auto = task.isRequirement || task.parentId;
+        const events = task.events.map((e) => ({
+          ...e,
+          message: auto ? "状态更新 · " + e.status : e.message,
+        }));
+        publish(
+          link.path,
+          { ...events.at(-1), id: task.id, description: auto ? "" : task.description },
+          {
+            expectedProject: link.expectedProject,
+            history: events.slice(0, -1),
+            kind: task.parentId
+              ? "subtask"
+              : task.isRequirement
+                ? "requirement"
+                : "report",
+            parentId: task.parentId,
+          }
+        );
+      }
+      break;
+    }
+    case "connectBridge":
     case "snapshot":
     case "addProject":
       break;
     case "updateProject":
       selected.name = field(payload.name, 120);
-      db.prepare("UPDATE projects SET name=? WHERE id=?").run(
-        selected.name,
-        projectId
-      );
+      if (link) editProject(link.path, { name: selected.name });
+      db.prepare("UPDATE projects SET name=? WHERE id=?").run(selected.name, projectId);
       break;
     case "saveAutomation": {
       const policy = validate(payload.automation, payload.confirmed);
@@ -377,7 +466,7 @@ function execute(db, action, payload, dispatch) {
         agent.account = "secondary";
       if (a.account && !["secondary", "default"].includes(a.account))
         throw new Error("账号无效");
-      const index = agents.findIndex(item => item.id === agent.id);
+      const index = agents.findIndex((item) => item.id === agent.id);
       if (!payload.syncDispatch && agents[index]?.dispatchVersion === 1) {
         if (routingKey(agent) !== routingKey(agents[index]))
           throw new Error("请通过派工设置修改已接入的成员");
@@ -390,6 +479,13 @@ function execute(db, action, payload, dispatch) {
         if (payload.expectedRoute !== actual)
           throw new Error("派工设置已更新，请关闭后重新打开成员设置");
       }
+      if (
+        link &&
+        (index < 0 ||
+          agent.name !== agents[index].name ||
+          agent.description !== agents[index].description)
+      )
+        editProject(link.path, { role: agent });
       agents[index < 0 ? agents.length : index] = agent;
       db.prepare("UPDATE projects SET agents=? WHERE id=?").run(
         JSON.stringify(agents),
@@ -406,15 +502,12 @@ function execute(db, action, payload, dispatch) {
         payload,
         action === "retryRequirement"
       );
-      tasks = tasksFor(db, projectId);
       break;
     }
     case "addTask":
     case "updateTask": {
       const editing = action === "updateTask";
-      const old = editing
-        ? tasks.find(t => t.id === payload.taskId)
-        : undefined;
+      const old = editing ? tasks.find((t) => t.id === payload.taskId) : undefined;
       if (editing && !old) throw new Error("任务不存在");
       if (
         editing &&
@@ -423,17 +516,13 @@ function execute(db, action, payload, dispatch) {
       )
         throw new Error("任务已更新，请刷新后重试");
       const agentId =
-        editing && payload.agentId == null
-          ? old.agentId
-          : field(payload.agentId, 128);
-      const agent = agents.find(a => a.id === agentId);
+        editing && payload.agentId == null ? old.agentId : field(payload.agentId, 128);
+      const agent = agents.find((a) => a.id === agentId);
       if (!agent && agentId !== old?.agentId) throw new Error("成员不存在");
       const status = editing ? payload.status : "todo";
       if (!statuses.has(status)) throw new Error("未知状态");
       if (old?.isRequirement || old?.parentId) {
-        const root = old.isRequirement
-          ? old
-          : tasks.find(t => t.id === old.parentId);
+        const root = old.isRequirement ? old : tasks.find((t) => t.id === old.parentId);
         if (
           root?.status === "running" ||
           old.status !== "review" ||
@@ -452,19 +541,14 @@ function execute(db, action, payload, dispatch) {
         at: new Date(
           Math.max(Date.now(), old ? Date.parse(old.updatedAt) + 1 : 0)
         ).toISOString(),
-        description:
-          old?.description ?? field(payload.description, 16000, false),
+        description: old?.description ?? field(payload.description, 16000, false),
         message: editing ? field(payload.message, 16000, false) : "创建任务",
         kind: "manual",
       };
-      db.prepare("INSERT INTO changes VALUES(?,?,?)").run(
-        projectId,
-        row.id,
-        JSON.stringify(row)
-      );
+      saveRow(row, old);
       if (old?.isRequirement) {
         for (const child of tasks.filter(
-          t => t.parentId === old.id && t.status === "review"
+          (t) => t.parentId === old.id && t.status === "review"
         )) {
           const accepted = {
             ...row,
@@ -476,22 +560,21 @@ function execute(db, action, payload, dispatch) {
               Math.max(Date.parse(row.at), Date.parse(child.updatedAt) + 1)
             ).toISOString(),
           };
-          db.prepare("INSERT INTO changes VALUES(?,?,?)").run(
-            projectId,
-            child.id,
-            JSON.stringify(accepted)
-          );
+          saveRow(accepted, child);
         }
       }
-      tasks = tasksFor(db, projectId);
       break;
     }
     default:
       throw new Error("未知操作");
   }
+  if (action !== "snapshot") {
+    refresh();
+    tasks = tasksFor(db, projectId, false, tickets);
+  }
   return {
     projects,
-    project: { ...selected, agents, automation: policyFor(db, projectId) },
+    project: { ...selected, agents, bridge, automation: policyFor(db, projectId) },
     tasks,
   };
 }

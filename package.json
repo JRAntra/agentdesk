@@ -1,6 +1,6 @@
 {
   "name": "agentdesk-team",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "license": "MIT",
   "description": "Self-hosted project desk for multi-agent development, independent verification and gated GitHub delivery.",
@@ -15,12 +15,16 @@
     "mac": "npm run build && bash mac/build.sh",
     "smoke": "node smoke-ui.mjs",
     "login:secondary": "node login.mjs",
-    "pretest": "npm run build"
+    "pretest": "npm run build",
+    "bridge": "node bridge-cli.mjs",
+    "mcp": "node mcp.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
     "lucide-react": "0.562.0",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "esbuild": "0.27.7",

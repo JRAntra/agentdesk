@@ -1,6 +1,13 @@
 import { defaultAgents } from "./roles.mjs";
 import { chromium } from "playwright";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,7 +30,7 @@ try {
     viewport: { width: 1390, height: 875 },
   });
   page.setDefaultTimeout(5500);
-  page.on("pageerror", e => errors.push(e));
+  page.on("pageerror", (e) => errors.push(e));
   let copied = "",
     implementationRequested;
   await page.exposeFunction("desk", async (action, payload) => {
@@ -33,8 +40,7 @@ try {
         { id: "secondary", label: "第二账号", loggedIn: false },
       ];
     if (action === "loginAccount") throw new Error("禁止测试登录");
-    if (action === "submitRequirement")
-      implementationRequested = payload.implement;
+    if (action === "submitRequirement") implementationRequested = payload.implement;
     if (action === "chooseFolder") return second;
     if (action === "copyText") {
       copied = payload.text;
@@ -45,16 +51,31 @@ try {
   await page.goto(new URL("./dist/index.html", import.meta.url).href);
   const click = (name, scope = page) =>
     scope.getByRole("button", { name, exact: true }).click();
-  const input = name => page.locator('[name="' + name + '"]');
-  const shot = async name => {
+  const input = (name) => page.locator('[name="' + name + '"]');
+  const shot = async (name) => {
     if (process.env.SHOTS)
       await page.screenshot({ path: join(process.env.SHOTS, name + ".png") });
   };
   await page.locator("h1").getByText("Sample").waitFor();
   await shot("AgentDesk");
+  const file = join(root, ".agentdesk", "project.json");
+  mkdirSync(join(root, "docs"));
+  writeFileSync(join(root, "docs", "Design.md"), "# Example design and milestones");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(file, "utf8")),
+      documentRoots: ["docs/Design.md"],
+    })
+  );
+  await click("项目资料");
+  await page.locator(".library nav").getByText("Design", { exact: true }).click();
+  await page.getByText("# Example design and milestones", { exact: true }).waitFor();
+  await page.locator(".library nav").getByText("项目使用说明", { exact: true }).click();
+  await shot("AgentDesk-project-hub");
   await click("Agent 团队");
   assert.equal(await page.locator(".person .effort-badge").count(), 7);
-  const person = id => page.locator(`.person[data-agent-id="${id}"]`);
+  const person = (id) => page.locator(`.person[data-agent-id="${id}"]`);
   for (const [name, ids] of [
     ["决策层", ["tl", "architect"]],
     ["执行层", ["fullstack", "ux", "review", "content", "refactor"]],
@@ -64,7 +85,7 @@ try {
       .filter({ has: page.getByRole("heading", { name, exact: true }) });
     const members = await layer
       .locator(".person")
-      .evaluateAll(cards => cards.map(card => card.dataset.agentId));
+      .evaluateAll((cards) => cards.map((card) => card.dataset.agentId));
     assert.deepEqual(members.sort(), ids.sort());
   }
   for (const { id, name, model, effort } of defaultAgents) {
@@ -78,7 +99,7 @@ try {
     );
   }
   await shot("AgentDesk-team");
-  const edit = async id => {
+  const edit = async (id) => {
     await person(id).click();
     await page.locator("dialog select[name=provider]").waitFor();
   };
@@ -146,13 +167,11 @@ try {
   await input("paths").fill("src");
   await input("files").fill("src/index.js");
   await input("test").fill("test");
-  assert.ok(
-    await page.getByRole("button", { name: "保存自动化设置" }).isDisabled()
-  );
+  assert.ok(await page.getByRole("button", { name: "保存自动化设置" }).isDisabled());
   await input("confirmed").check();
   await click("保存自动化设置");
   await page.getByText(/已保存 · L3/).waitFor();
-  await page.locator("main").evaluate(main => (main.scrollTop = 0));
+  await page.locator("main").evaluate((main) => (main.scrollTop = 0));
   await shot("AgentDesk-automation");
   await page.getByLabel(/暂停项目自动化/).check();
   await click("保存自动化设置");
@@ -169,16 +188,13 @@ try {
   await click("添加项目", page.locator("dialog"));
   await page.getByRole("heading", { name: "Second" }).waitFor();
   const snap = await apply("snapshot");
-  const projectId = snap.projects.find(a => a.name === "Second").id;
+  const projectId = snap.projects.find((a) => a.name === "Second").id;
   assert.deepEqual(
     (await apply("snapshot", { projectId })).project.agents,
     snap.project.agents
   );
   assert.equal((await apply("snapshot", { projectId })).tasks.length, 0);
-  assert.equal(
-    (await apply("snapshot", { projectId })).project.automation.level,
-    0
-  );
+  assert.equal((await apply("snapshot", { projectId })).project.automation.level, 0);
   assert.equal(snap.project.automation.level, 3);
   await click("新建任务");
   await input("title").fill("独立测试任务");
@@ -256,15 +272,12 @@ try {
   await click("任务看板");
   await page.locator("select[aria-label=状态]").selectOption("done");
   assert.equal(
-    await page.locator("main").evaluate(e => e.scrollWidth <= e.clientWidth),
+    await page.locator("main").evaluate((e) => e.scrollWidth <= e.clientWidth),
     true
   );
   await page.reload();
   await click("Second");
-  await page
-    .locator(".row")
-    .getByText("独立测试任务", { exact: true })
-    .waitFor();
+  await page.locator(".row").getByText("独立测试任务", { exact: true }).waitFor();
   await click("Sample");
   await page.getByRole("heading", { name: "Sample" }).waitFor();
   await page.setViewportSize({ width: 1300, height: 850 });
@@ -284,7 +297,7 @@ try {
     .waitFor();
   assert.equal(
     (await apply("snapshot", { projectId: snap.project.id })).tasks.filter(
-      t => t.isRequirement
+      (t) => t.isRequirement
     ).length,
     1
   );

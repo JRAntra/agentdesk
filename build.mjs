@@ -14,3 +14,14 @@ await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 copyFileSync("index.html", "dist/index.html");
+await build({
+  entryPoints: ["mcp-sdk.mjs"],
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "esm",
+  banner: {
+    js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);',
+  },
+  outfile: "dist/mcp-sdk.mjs",
+});

@@ -1,3 +1,4 @@
+import { boundProject } from "./bridge.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +15,8 @@ export function routesFor(projectPath) {
   });
   try {
     db.exec("PRAGMA busy_timeout=3000");
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='projectLinks'").get())
+      boundProject(db, projectId(path));
     const row = db
       .prepare("SELECT agents FROM projects WHERE id=? AND path=?")
       .get(projectId(path), path);
@@ -47,7 +50,6 @@ export function routesFor(projectPath) {
 }
 export function readRoute(projectPath, role) {
   const routes = routesFor(projectPath);
-  if (!Object.hasOwn(routes, role) || routes[role].error)
-    throw new Error("成员未配置");
+  if (!Object.hasOwn(routes, role) || routes[role].error) throw new Error("成员未配置");
   return routes[role];
 }
