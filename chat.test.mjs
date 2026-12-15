@@ -142,7 +142,7 @@ test("the PM sees the codebase and reads code only when allowed", async () => {
   git("init", "-q", "-b", "main");
   writeFileSync(join(root, "cart.js"), "export function total(items) { return items.length; }\n");
   writeFileSync(join(root, "keys.js"), "const api_key = 'sk-abcdefghijklmnopqrstuvwx';\n");
-  writeFileSync(join(root, "api.js"), "// Sends the session.\nconst auth = 'Bearer ' + session;\nexport const url = '/api';\n");
+  writeFileSync(join(root, "api.js"), "// Sends the session.\nconst auth = 'Bearer abcdefghijklmnopqrstuvwxyz012345';\nexport const url = '/api';\n");
   writeFileSync(join(root, "draft.js"), "untracked\n");
   git("add", "cart.js", "keys.js", "api.js");
   git("-c", "user.name=D", "-c", "user.email=d@x", "commit", "-qm", "Add cart total");

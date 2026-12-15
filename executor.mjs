@@ -242,9 +242,14 @@ export async function executeJob(
     const entry = await git(cwd, signal, "ls-tree", base, "--", path);
     check(/^100(644|755) blob /.test(entry), "仅接受已提交的常规上下文文件");
     const content = await git(cwd, signal, "show", base + ":" + path);
+    check(!content.includes("\0"), "上下文文件 " + path + " 是二进制内容，请从上下文文件中移除");
+    const line = content.split("\n").findIndex((l) => sensitive.test(l));
     check(
-      !content.includes("\0") && !sensitive.test(content),
-      "上下文疑似包含敏感数据或二进制内容"
+      line < 0 && !sensitive.test(content),
+      "上下文文件 " +
+        path +
+        (line < 0 ? "" : " 第 " + (line + 1) + " 行") +
+        " 疑似包含密钥、令牌或邮箱地址，请移除后重试，或从上下文文件中去掉它"
     );
     context.push({ path, content });
     check(
