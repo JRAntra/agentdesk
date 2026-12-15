@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import { apply } from "./store.mjs";
+import { apply, sweepJobCopies } from "./store.mjs";
 import { recover } from "./queue.mjs";
 import { kick } from "./worker.mjs";
 
@@ -134,6 +134,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw new Error("非交互启动请设置 AGENT_DESK_TOKEN");
   const token = supplied ?? randomBytes(32).toString("base64url");
   const server = createDeskServer(token);
+  sweepJobCopies().catch(() => {});
   server.listen(port, "127.0.0.1", () => {
     const url = `http://127.0.0.1:${port}/`;
     console.log(

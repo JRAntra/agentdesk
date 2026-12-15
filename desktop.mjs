@@ -1,4 +1,4 @@
-import { serve } from "./store.mjs";
+import { serve, sweepJobCopies } from "./store.mjs";
 import { recover } from "./queue.mjs";
 import { kick } from "./worker.mjs";
 
@@ -11,4 +11,6 @@ function resume() {
 }
 resume();
 setInterval(resume, 30000).unref();
+// Clear task copies left by runs that were stopped before they could clean up.
+sweepJobCopies().catch(() => {});
 await serve();

@@ -7,7 +7,9 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   realpath,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { agentDeskHome, sensitive } from "./events.mjs";
@@ -184,9 +186,50 @@ export async function writeChanges(cwd, paths, files, proposed, created) {
   }
 }
 
-export async function executeJob(
+export const runsDir = () => join(agentDeskHome(), "runs");
+
+// Only an L2/L3 delivery lives solely in its copy, so only that copy is kept.
+// At L4+ the change is pushed. A failed, cancelled or blocked run leaves nothing to keep.
+export async function executeJob(options, deps = {}) {
+  const run = {};
+  let result,
+    done = false;
+  try {
+    result = await runJob(options, deps, run);
+    done = true;
+    return result;
+  } finally {
+    const keep =
+      done && typeof result === "string" && [2, 3].includes(options.policy.level);
+    if (run.dir && !keep) await rm(run.dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// Removes copies left by runs that were killed before they could clean up.
+// Runs only when no requirement is running, and keeps copies a result still points to.
+export async function sweepRuns(results, running) {
+  if (running) return [];
+  let names;
+  try {
+    names = await readdir(runsDir());
+  } catch {
+    return [];
+  }
+  const removed = [];
+  for (const name of names) {
+    if (!/^job-[\w]+$/.test(name)) continue;
+    const dir = join(runsDir(), name);
+    if (results.some((text) => typeof text === "string" && text.includes(dir))) continue;
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    removed.push(name);
+  }
+  return removed;
+}
+
+async function runJob(
   { job, policy, signal, ask, guard, progress, stage, finishStage },
-  deps = {}
+  deps,
+  run
 ) {
   const { level, paths, files } = policy;
   const request = {
@@ -204,9 +247,10 @@ export async function executeJob(
   let cwd = local,
     branch;
   if (level >= 2) {
-    const dir = join(agentDeskHome(), "runs");
+    const dir = runsDir();
     await mkdir(dir, { recursive: true, mode: 0o700 });
     cwd = await realpath(await mkdtemp(join(dir, "job-")));
+    run.dir = cwd;
     branch = "agentdesk/" + randomUUID();
     let source = local;
     if (level >= 4) {
@@ -228,7 +272,8 @@ export async function executeJob(
       "--single-branch",
       ...(level >= 4 ? ["--branch", policy.base] : []),
       "--",
-      source,
+      // Tests clone a local stand-in after the origin check has passed.
+      deps.cloneFrom ?? source,
       cwd
     );
     await git(cwd, signal, "switch", "-c", branch);
@@ -402,10 +447,10 @@ export async function executeJob(
       "TL 未批准本次交付，未推送"
     );
     guard();
+    // At L4+ the copy is removed after delivery, so only the branch is reported.
     let report =
-      "隔离副本 " +
-      cwd +
-      "\n分支 " +
+      (level >= 4 ? "" : "隔离副本 " + cwd + "\n") +
+      "分支 " +
       branch +
       "\n" +
       (level >= 3 ? "测试通过" : "未运行测试") +

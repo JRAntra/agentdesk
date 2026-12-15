@@ -20,6 +20,7 @@ import { initQueue, attachRequirements, enqueue, kickFailed } from "./queue.mjs"
 import { sensitive, projectId as identify } from "./events.mjs";
 import { advise, check as checkSetup, runStep } from "./setup.mjs";
 import { cloneRepo, inspectFolder, listRepos } from "./repos.mjs";
+import { sweepRuns } from "./executor.mjs";
 import {
   initChat,
   chatFor,
@@ -727,6 +728,15 @@ export async function apply(action, payload = {}, { kick, chat } = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   await serve();
+
+// Clears task copies left behind by runs that were stopped before they could clean up.
+export function sweepJobCopies() {
+  const rows = connect().prepare("SELECT state,result FROM requirements").all();
+  return sweepRuns(
+    rows.map((r) => r.result),
+    rows.some((r) => r.state === "running")
+  );
+}
 
 export async function serve() {
   for await (const line of createInterface({

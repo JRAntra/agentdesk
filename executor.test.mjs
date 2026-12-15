@@ -14,7 +14,8 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { authorize, validate, within, safePath } from "./policy.mjs";
-import { executeJob, writeChanges } from "./executor.mjs";
+import { executeJob, writeChanges, sweepRuns, runsDir } from "./executor.mjs";
+import { existsSync, readdirSync } from "node:fs";
 
 const path = "src/demo.js";
 const policy = {
@@ -213,6 +214,9 @@ test("isolated clone repairs failed tests before independent review and TL appro
     deliver: () => assert.fail("no remote delivery"),
   });
   assert.match(report, /accepted/);
+  // An L3 delivery is never pushed, so its copy stays for the owner to merge.
+  const copy = /隔离副本 (\S+)/.exec(report)[1];
+  assert.equal(existsSync(copy), true);
   assert.deepEqual(tested, ["broken", "fixed"]);
   assert.deepEqual(roles, ["tl", "fullstack", "fullstack", "review", "tl"]);
   assert.equal(readFileSync(join(options.repo, path), "utf8"), "uncommitted\n");
@@ -236,4 +240,43 @@ test("revocation during generation stops before test and review", async t => {
     }),
     /revoked/
   );
+  // A stopped run leaves no copy behind.
+  assert.deepEqual(readdirSync(runsDir()), []);
+});
+
+test("an L4 delivery removes its copy once the branch is pushed", async t => {
+  const options = fixture(t);
+  options.policy.level = 4;
+  options.policy.repo = "acme/shop";
+  options.policy.base = "main";
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/shop.git"], { cwd: options.repo });
+  let delivered;
+  options.ask = async (id, role, title, prompt, data) => {
+    if (role === "tl")
+      return JSON.stringify(data.patch ? { approved: true, summary: "accepted" } : { brief: "change file" });
+    if (role === "fullstack") return JSON.stringify({ files: [{ path, content: "fixed" }] });
+    return JSON.stringify({ pass: true, evidence: "review passed" });
+  };
+  const report = await executeJob(options, {
+    cloneFrom: options.repo,
+    test: async () => true,
+    deliver: async ({ cwd }) => {
+      delivered = cwd;
+      assert.equal(existsSync(cwd), true);
+      return "pushed";
+    },
+  });
+  assert.match(report, /pushed/);
+  assert.doesNotMatch(report, /隔离副本/);
+  assert.equal(existsSync(delivered), false);
+  assert.deepEqual(readdirSync(runsDir()), []);
+});
+
+test("the sweep keeps referenced copies and waits for running jobs", async t => {
+  fixture(t);
+  for (const name of ["job-aaa", "job-bbb", "notes"]) mkdirSync(join(runsDir(), name), { recursive: true });
+  const kept = "隔离副本 " + join(runsDir(), "job-aaa") + "\n分支 agentdesk/x";
+  assert.deepEqual(await sweepRuns([kept], true), []);
+  assert.deepEqual(await sweepRuns([kept, null], false), ["job-bbb"]);
+  assert.deepEqual(readdirSync(runsDir()).sort(), ["job-aaa", "notes"]);
 });
