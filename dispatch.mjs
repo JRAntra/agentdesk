@@ -156,7 +156,7 @@ function reportedTokens(usage) {
 let active = 0;
 export async function delegate(
   projectPath,
-  { role, task, title, context = "", expectedProvider, expectedAccount },
+  { role, task, title, context = "", expectedProvider, expectedAccount, brief: persona },
   signal,
   automation
 ) {
@@ -184,7 +184,10 @@ export async function delegate(
     expectedAccount !== (route.account ?? "default")
   )
     return { error: "account_changed" };
-  const brief = Object.hasOwn(briefs, role)
+  // A caller may speak through a role's route with another persona, e.g. the PM uses the TL's model.
+  const brief = typeof persona === "string" && persona
+    ? persona.slice(0, 300)
+    : Object.hasOwn(briefs, role)
     ? briefs[role]
     : "按本次任务说明完成独立专业工作。";
   const meta = {

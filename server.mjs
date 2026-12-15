@@ -30,6 +30,7 @@ const actions = new Set([
   "inspectFolder",
   "listRepos",
   "cloneProject",
+  "setCodeAccess",
 ]);
 const files = new Map([
   ["/", ["dist/index.html", "text/html"]],

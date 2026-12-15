@@ -60,7 +60,7 @@ const pages = [
   ["接入指南", Plug],
   ["账号与自动化", SlidersHorizontal],
   ["项目资料", FolderOpen],
-  ["TL 对话", MessagesSquare],
+  ["PM 对话", MessagesSquare],
 ];
 const states = {
   todo: "待处理",
@@ -1713,10 +1713,12 @@ function useDictation(insert, fail) {
   return { supported: !!Recognition, listening, interim, toggle, stop };
 }
 
-const quickAsks = ["汇报一下当前进度", "有哪些事项需要我决定？", "今天完成了哪些工作？"];
+const quickAsks = ["汇报一下当前进度", "有哪些事项需要我决定？", "代码库目前实现了哪些功能？"];
 
-function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setMode }) {
+function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setMode, codeAccess }) {
   const lead = agents.find((a) => a.id === "tl") || { id: "tl", name: "Tech Leader" };
+  // The PM answers with the Tech Leader's model. Requirements still go to the Tech Leader.
+  const pm = { ...lead, name: "PM" };
   const [text, setText] = useState(""),
     [title, setTitle] = useState(""),
     [implement, setImplement] = useState(false),
@@ -1857,13 +1859,13 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
       .findLast((x) => x.role === "user" && x.kind === "message");
     return (
       <div key={m.id} className="chat-row">
-        <Avatar agent={lead} />
+        <Avatar agent={pm} />
         <div className={"chat-bubble lead " + m.state}>
-          <small>{lead.name}</small>
+          <small>{pm.name}</small>
           {m.state === "pending" ? (
             <span className="chat-typing" role="status">
               <Loader />
-              正在查看项目记录并回复…
+              {m.text || (codeAccess ? "正在查看工单和代码库并回复…" : "正在查看工单和代码库概况并回复…")}
             </span>
           ) : (
             <div className="chat-text">
@@ -1901,16 +1903,28 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
     <div className="chat panel">
       <div className="chat-head flex">
         <div className="flex">
-          <Avatar agent={lead} />
+          <Avatar agent={pm} />
           <div>
-            <b>{lead.name}</b>
+            <b>PM · 项目经理</b>
             <small>
               {leadReady
-                ? lead.provider + " · " + (entryFor(lead)?.model || lead.model)
+                ? lead.provider + " · " + (entryFor(lead)?.model || lead.model) + " · 使用技术负责人的模型"
                 : "未配置派工模型"}
             </small>
           </div>
         </div>
+        <label
+          className="code-access"
+          title="开启后，PM 回答时可以读取已提交的代码文件内容并发送给模型。会自动跳过含密钥等敏感信息的文件。关闭时只发送文件列表和提交记录。"
+        >
+          <input
+            type="checkbox"
+            checked={!!codeAccess}
+            disabled={busy}
+            onChange={(e) => run("setCodeAccess", { on: e.target.checked })}
+          />
+          允许查阅代码
+        </label>
         {chat.length > 0 && (
           <button
             className="link"
@@ -1928,10 +1942,15 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
         ) : (
           <div className="chat-welcome">
             <MessagesSquare />
-            <h2>和 Tech Leader 对话</h2>
+            <h2>和 PM 对话</h2>
             <p>
-              询问进度、讨论方案或让负责人汇报工作。需要团队动手时切换到「提需求」，负责人会自动拆分、派工并在这里回报进度。
+              PM 结合工单和代码库回答问题：进度、实现现状、某个功能在哪里实现。需要团队动手时切换到「提需求」，Tech Leader 会自动拆分、派工并在这里回报进度。
             </p>
+            {!codeAccess && (
+              <p className="muted">
+                当前 PM 只能看到文件列表和提交记录。勾选右上角「允许查阅代码」后，PM 可以读取相关代码再回答。
+              </p>
+            )}
             <div className="chat-asks">
               {quickAsks.map((ask) => (
                 <button
@@ -2083,7 +2102,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
         {problem && <div role="alert">{problem}</div>}
         {!requesting && (
           <p className="chat-privacy">
-            对话只保存在本机，不写入 .agentdesk/。每次回复会把近期对话和工单摘要发送给负责人的模型并消耗额度。
+            对话只保存在本机，不写入 .agentdesk/。每次回复会把近期对话、工单摘要和代码库概况发送给 PM 使用的模型并消耗额度；开启「允许查阅代码」后还会发送相关代码片段。
           </p>
         )}
       </form>
@@ -3170,7 +3189,7 @@ function App() {
                           "了解自动派工和外部工具接入。",
                           "管理本机各平台账号和当前项目的自动化权限。",
                           "在 .agentdesk/ 中查看使用指南、项目进度和工单记录。",
-                          "和 Tech Leader 交流问题、同步进度，随时提交全自动化需求。",
+                          "和 PM 交流问题、了解进度和代码现状，随时提交全自动化需求。",
                         ][page]
                       }
                     </p>
@@ -3211,6 +3230,7 @@ function App() {
                     go={go}
                     mode={chatMode}
                     setMode={setChatMode}
+                    codeAccess={data.codeAccess}
                   />
                 )}
                 {page === 8 && (

@@ -28,6 +28,8 @@ import {
   clearChat,
   kickChat,
   finishChat,
+  codeAccess,
+  setCodeAccess,
 } from "./chat.mjs";
 import { catalog, resolveRoute, routingKey } from "./catalog.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -355,7 +357,7 @@ function execute(db, action, payload, dispatch) {
   if (action === "addProject") projectId = addProject(db, payload);
   const projects = db.prepare("SELECT id,name,path FROM projects ORDER BY rowid").all();
   if (action === "snapshot" && projectId == null) {
-    if (!projects.length) return { projects, project: null, tasks: [], chat: [] };
+    if (!projects.length) return { projects, project: null, tasks: [], chat: [], codeAccess: false };
     projectId = projects[0].id;
   }
   const selected = projects.find((p) => p.id === projectId);
@@ -536,6 +538,9 @@ function execute(db, action, payload, dispatch) {
     case "clearChat":
       clearChat(db, projectId);
       break;
+    case "setCodeAccess":
+      setCodeAccess(db, projectId, payload.on);
+      break;
     case "addTask":
     case "updateTask": {
       const editing = action === "updateTask";
@@ -609,6 +614,7 @@ function execute(db, action, payload, dispatch) {
     project: { ...selected, agents, bridge, automation: policyFor(db, projectId) },
     tasks,
     chat: chatFor(db, projectId),
+    codeAccess: codeAccess(db, projectId),
   };
 }
 

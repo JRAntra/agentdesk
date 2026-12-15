@@ -443,7 +443,7 @@ try {
   await click("Sample");
   await page.getByRole("heading", { name: "Sample" }).waitFor();
   await page.setViewportSize({ width: 1300, height: 850 });
-  await click("TL 对话");
+  await click("PM 对话");
   await click("汇报一下当前进度");
   await page.getByText("目前有一项需求待验收。", { exact: true }).waitFor();
   await page.getByRole("button", { name: /填入需求表单/ }).click();

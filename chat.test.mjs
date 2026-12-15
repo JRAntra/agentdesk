@@ -134,3 +134,85 @@ test("a worker that cannot start fails the reply instead of blocking the thread"
   assert.equal(result.chat.at(-1).state, "failed");
   await apply("sendChat", { projectId, text: "可以继续发送" }, options);
 });
+
+test("the PM sees the codebase and reads code only when allowed", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { writeFileSync } = await import("node:fs");
+  const git = (...a) => execFileSync("git", a, { cwd: root, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(root, "cart.js"), "export function total(items) { return items.length; }\n");
+  writeFileSync(join(root, "keys.js"), "const api_key = 'sk-abcdefghijklmnopqrstuvwx';\n");
+  writeFileSync(join(root, "api.js"), "// Sends the session.\nconst auth = 'Bearer ' + session;\nexport const url = '/api';\n");
+  writeFileSync(join(root, "draft.js"), "untracked\n");
+  git("add", "cart.js", "keys.js", "api.js");
+  git("-c", "user.name=D", "-c", "user.email=d@x", "commit", "-qm", "Add cart total");
+  await apply("clearChat", { projectId });
+  assert.equal((await apply("snapshot", { projectId })).codeAccess, false);
+
+  const ask = async (text) => {
+    const sent = await apply("sendChat", { projectId, text }, options);
+    return sent.chat.at(-1).id;
+  };
+  // Off: one call, listing and commits only, a lookup request is ignored.
+  let calls = [];
+  await respond(projectId, await ask("购物车总价怎么算？"), async (p, payload, s, task) => {
+    calls.push({ payload, task });
+    return { answer: 'AGENTDESK_LOOKUP {"files":["cart.js"]}\n需要开启查阅代码后才能确认。' };
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].payload.codebase.files.sort(), ["api.js", "cart.js", "keys.js"]);
+  assert.equal(calls[0].payload.codebase.contents, false);
+  assert.match(calls[0].payload.codebase.commits[0], /Add cart total/);
+  assert.match(calls[0].task, /没有开启「允许查阅代码」/);
+  let { chat } = await apply("snapshot", { projectId });
+  assert.equal(chat.at(-1).text, "需要开启查阅代码后才能确认。");
+
+  // On: the PM asks for files, gets tracked, non-secret contents, then answers.
+  await apply("setCodeAccess", { projectId, on: true });
+  assert.equal((await apply("snapshot", { projectId })).codeAccess, true);
+  calls = [];
+  await respond(projectId, await ask("购物车总价怎么算？"), async (p, payload, s, task) => {
+    calls.push({ payload, task });
+    if (calls.length === 1)
+      return {
+        answer:
+          'AGENTDESK_LOOKUP {"files":["cart.js","keys.js","api.js","draft.js","../etc/passwd"],"search":["total","api_key=x"]}',
+      };
+    return { answer: "total() 目前返回商品数量，不是金额。" };
+  });
+  assert.equal(calls.length, 2);
+  const found = calls[1].payload.lookup;
+  assert.deepEqual(found.files.map((f) => f.path), ["cart.js", "api.js"]);
+  assert.match(found.files[0].content, /items\.length/);
+  assert.equal(
+    found.files[1].content,
+    "// Sends the session.\n[已隐去疑似敏感信息的一行]\nexport const url = '/api';\n"
+  );
+  assert.deepEqual(found.skipped, ["keys.js"]);
+  assert.deepEqual(found.matches.map((m) => m.term), ["total"]);
+  assert.match(found.matches[0].lines[0], /^cart\.js:1:/);
+  assert.match(calls[1].task, /lookup 中是你上一步要求查阅的文件内容/);
+  ({ chat } = await apply("snapshot", { projectId }));
+  assert.equal(chat.at(-1).text, "total() 目前返回商品数量，不是金额。\n\n（已查阅：cart.js、api.js）");
+  await apply("setCodeAccess", { projectId, on: false });
+});
+
+test("long files keep their head and the passages around search terms", async () => {
+  const { excerpt } = await import("./chat.mjs");
+  const text = Array.from({ length: 2000 }, (_, i) => (i === 1500 ? "function guard() {" : "line " + i)).join("\n");
+  const part = excerpt(text, ["guard"], 3000);
+  assert.equal(part.truncated, true);
+  assert.ok(part.content.length <= 3000);
+  assert.match(part.content, /^line 0\n/);
+  assert.match(part.content, /…（第 1489 行）\nline 1488\n/);
+  assert.match(part.content, /function guard\(\) \{\nline 1501/);
+  assert.deepEqual(excerpt("short", ["x"], 100), { content: "short" });
+});
+
+test("the PM reads manifests but never secrets or lockfiles", async () => {
+  const { readable } = await import("./chat.mjs");
+  for (const ok of ["package.json", "Dockerfile", ".github/workflows/ci.yml", "src/app.js", ".agentdesk/project.json"])
+    assert.equal(readable(ok), true, ok);
+  for (const bad of [".env", ".env.local", "config/.npmrc", "certs/server.key", "a/id_rsa.pub", "package-lock.json", "yarn.lock", "node_modules/x/index.js", "data/app.sqlite", "../x", "secrets/a.txt"])
+    assert.equal(readable(bad), false, bad);
+});
