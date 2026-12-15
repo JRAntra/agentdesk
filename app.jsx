@@ -859,7 +859,7 @@ function setupSteps(level, draft, agents) {
     {
       min: 1,
       title: "填写发送给模型的文件",
-      body: "逐个列出文件（不能是目录），且每个文件都要位于上一栏的范围内。例如 src/widgets/Button.tsx。上下文合计不超过 24000 字符。",
+      body: "逐个列出 TL 先阅读的文件（不能是目录），且每个文件都要位于上一栏的范围内。例如 src/widgets/Button.tsx。TL 定案时会从可写范围内按需补充读取其他文件，上下文合计不超过 300000 字符。",
       ok:
         files.length > 0 &&
         files.length <= 25 &&

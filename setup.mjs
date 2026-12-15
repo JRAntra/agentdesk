@@ -17,7 +17,7 @@ export const testImage = process.env.AGENT_DESK_TEST_IMAGE || baseImage;
 const lockfiles = ["package-lock.json", "npm-shrinkwrap.json"];
 const repoPattern = /^[\w-]+\/[\w-][\w.-]*$/;
 const production = /prod|(?:^|[./_-])prd(?:[./_-]|$)/i;
-const contextBudget = 20000;
+const contextBudget = 60000;
 const links = {
   docker: "https://www.docker.com/products/docker-desktop/",
   gh: "https://cli.github.com/",

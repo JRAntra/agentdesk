@@ -28,6 +28,8 @@ const briefs = {
 };
 for (const { id, description } of defaultAgents) briefs[id] = description;
 const cli = { gemini: "agy", claude: "claude", codex: "codex" };
+// Edits keep answers well under this; it bounds one reply, not the files it changes.
+export const answerLimit = 120000;
 const settings = JSON.stringify({
   permissions: {
     deny: [
@@ -156,7 +158,7 @@ function reportedTokens(usage) {
 let active = 0;
 export async function delegate(
   projectPath,
-  { role, task, title, context = "", expectedProvider, expectedAccount, brief: persona },
+  { role, task, title, context = "", expectedProvider, expectedAccount, brief: persona, timeout: limit },
   signal,
   automation
 ) {
@@ -168,7 +170,8 @@ export async function delegate(
     !task.trim() ||
     task.length > 6000 ||
     typeof context !== "string" ||
-    context.length > 60000
+    // Room for a 300000-character automation context plus its diff once JSON-escaped.
+    context.length > 800000
   )
     return { error: "invalid_task" };
   let route;
@@ -185,6 +188,8 @@ export async function delegate(
   )
     return { error: "account_changed" };
   // A caller may speak through a role's route with another persona, e.g. the PM uses the TL's model.
+  // Automated changes read and write large files, so they may wait longer than a chat reply.
+  const timeout = Number.isInteger(limit) ? Math.min(Math.max(limit, 60000), 900000) : 150000;
   const brief = typeof persona === "string" && persona
     ? persona.slice(0, 300)
     : Object.hasOwn(briefs, role)
@@ -326,7 +331,7 @@ export async function delegate(
                 "--settings",
                 settings,
                 "--print-timeout",
-                "140s",
+                Math.round(timeout / 1000) - 10 + "s",
               ];
       const input =
         provider !== "gemini"
@@ -348,7 +353,7 @@ export async function delegate(
         cwd,
         input,
         signal,
-        150000,
+        timeout,
         noteOutput,
         route.account
       );
@@ -426,7 +431,7 @@ export async function delegate(
       const effort = isEffort(json.effort) ? json.effort : undefined;
       if (
         ["fullstack", "frontend", "backend", "refactor"].includes(role) &&
-        answer.length > 24000
+        answer.length > answerLimit
       )
         return fail("split_patch_required");
       await event(
@@ -448,8 +453,8 @@ export async function delegate(
         reportedModels: models,
         reportedEffort: effort,
         status: "returned_for_tl_review",
-        answer: answer.slice(0, 24000),
-        truncated: answer.length > 24000,
+        answer: answer.slice(0, answerLimit),
+        truncated: answer.length > answerLimit,
       };
     });
   } catch (error) {

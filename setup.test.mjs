@@ -12,7 +12,7 @@ const facts = (over = {}) => ({
     files: [
       { path: "src/app.js", size: 4000 },
       { path: "src/ui/Button.js", size: 3000 },
-      { path: "src/big.js", size: 19000 },
+      { path: "src/big.js", size: 59000 },
       { path: "test/app.test.js", size: 1000 },
     ],
     scripts: { test: "node --test", build: "node build.mjs" },

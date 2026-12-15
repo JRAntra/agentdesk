@@ -14,7 +14,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { authorize, validate, within, safePath } from "./policy.mjs";
-import { executeJob, writeChanges, sweepRuns, runsDir } from "./executor.mjs";
+import { executeJob, writeChanges, sweepRuns, runsDir, ChangeRejected } from "./executor.mjs";
 import { existsSync, readdirSync } from "node:fs";
 
 const path = "src/demo.js";
@@ -279,4 +279,98 @@ test("the sweep keeps referenced copies and waits for running jobs", async t => 
   assert.deepEqual(await sweepRuns([kept], true), []);
   assert.deepEqual(await sweepRuns([kept, null], false), ["job-bbb"]);
   assert.deepEqual(readdirSync(runsDir()).sort(), ["job-aaa", "notes"]);
+});
+
+test("edits replace exact text and every problem is reported by file before writing", async t => {
+  const { repo } = fixture(t);
+  const big = "header\n" + "x".repeat(30000) + "\nfunction a() {}\nfunction b() {}\n";
+  writeFileSync(join(repo, "src/big.js"), big);
+  const created = new Set();
+  const written = await writeChanges(
+    repo,
+    ["src"],
+    ["src/big.js"],
+    [
+      { path: "src/big.js", old: "function a() {}", new: "function a() { return 1; }" },
+      { path: "src/big.js", old: "function b() {}", new: "function b() { return 2; }" },
+      { path: "src/new.js", content: "export const n = 1;\n" },
+    ],
+    created
+  );
+  assert.deepEqual(written.sort(), ["src/big.js", "src/new.js"]);
+  assert.match(readFileSync(join(repo, "src/big.js"), "utf8"), /a\(\) \{ return 1; \}\nfunction b\(\) \{ return 2; \}/);
+  const before = readFileSync(join(repo, "src/big.js"), "utf8");
+  const error = await writeChanges(
+    repo,
+    ["src"],
+    ["src/big.js"],
+    [
+      { path: "src/big.js", old: "function", new: "fn" },
+      { path: "src/big.js", old: "missing text", new: "x" },
+      { path: "src/big.js", content: "rewrite" },
+      { path: "app.test.js", content: "outside" },
+      { path: "src/other.js", old: "a", new: "b" },
+      { path: "src/new.js", old: "n = 1", new: "n = 2" },
+    ],
+    created
+  ).catch(e => e);
+  assert.ok(error instanceof ChangeRejected);
+  const lines = error.message.split("\n");
+  assert.equal(lines.length, 5);
+  assert.match(lines[0], /^src\/big\.js：old 原文出现了 2 次/);
+  assert.match(lines[1], /^src\/big\.js：找不到 old 原文/);
+  assert.match(lines[2], /^src\/big\.js：文件较大，不能整体重写/);
+  assert.match(lines[3], /^app\.test\.js：不在授权范围内/);
+  assert.match(lines[4], /^src\/other\.js：文件不存在/);
+  // Nothing from the rejected batch was written, not even the valid edit to src/new.js.
+  assert.equal(readFileSync(join(repo, "src/big.js"), "utf8"), before);
+  assert.equal(readFileSync(join(repo, "src/new.js"), "utf8"), "export const n = 1;\n");
+});
+
+test("the TL picks files to read and rejected changes go back to the developer", async t => {
+  const options = fixture(t);
+  const git = (...a) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@localhost", ...a], { cwd: options.repo, stdio: "ignore" });
+  writeFileSync(join(options.repo, "src/extra.js"), "export const limit = 1;\n");
+  writeFileSync(join(options.repo, "outside.js"), "nope\n");
+  git("add", "-A");
+  git("commit", "-qm", "more files");
+  const seen = [];
+  options.ask = async (id, role, title, prompt, data) => {
+    if (role === "tl") {
+      if (!data.patch) {
+        assert.deepEqual(data.tree.map(f => f.path).sort(), ["src/demo.js", "src/extra.js"]);
+        return JSON.stringify({ brief: "raise the limit", files: ["src/extra.js", "outside.js"] });
+      }
+      return JSON.stringify({ approved: true, summary: "accepted" });
+    }
+    if (role === "fullstack") {
+      seen.push(data);
+      if (seen.length === 1) {
+        assert.deepEqual(data.context.map(f => f.path), ["src/demo.js", "src/extra.js"]);
+        assert.deepEqual(data.skipped, [{ path: "outside.js", reason: "不在授权范围内" }]);
+        return JSON.stringify({ edits: [{ path: "src/extra.js", old: "limit = 3", new: "limit = 2" }] });
+      }
+      assert.match(data.feedback, /src\/extra\.js：找不到 old 原文/);
+      return JSON.stringify({ edits: [{ path: "src/extra.js", old: "limit = 1", new: "limit = 2" }] });
+    }
+    assert.deepEqual(data.changed.map(f => f.path), ["src/extra.js"]);
+    return JSON.stringify({ pass: true, evidence: "review passed" });
+  };
+  const report = await executeJob(options, { test: async () => true, deliver: () => assert.fail("no delivery") });
+  assert.match(report, /accepted/);
+  assert.equal(seen.length, 2);
+  const copy = /隔离副本 (\S+)/.exec(report)[1];
+  assert.equal(readFileSync(join(copy, "src/extra.js"), "utf8"), "export const limit = 2;\n");
+});
+
+test("a change that keeps breaking the rules stops with the file and reason", async t => {
+  const options = fixture(t);
+  options.ask = async (id, role) =>
+    role === "tl"
+      ? JSON.stringify({ brief: "add a test" })
+      : JSON.stringify({ files: [{ path: "test/app.test.js", content: "x" }] });
+  await assert.rejects(
+    executeJob(options, { test: async () => true, deliver: () => assert.fail("no delivery") }),
+    /变更多次不符合要求.*test\/app\.test\.js：不在授权范围内/s
+  );
 });

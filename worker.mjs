@@ -2,7 +2,7 @@ import { executeJob, toolPath } from "./executor.mjs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { delegate } from "./dispatch.mjs";
+import { delegate, answerLimit } from "./dispatch.mjs";
 import { projectId as identify, sensitive } from "./events.mjs";
 import * as queue from "./queue.mjs";
 
@@ -106,6 +106,7 @@ async function run(job, signal) {
         context: JSON.stringify(data),
         expectedProvider: job.providers[role],
         expectedAccount: job.accounts[role] ?? "default",
+        ...(job.revision ? { timeout: 600000 } : {}),
       },
       signal,
       { id, record: stage => queue.recordStage(job, stage) }
@@ -114,7 +115,7 @@ async function run(job, signal) {
       output.error ||
       output.telemetryError ||
       output.truncated ||
-      !valid(output.answer, 24000)
+      !valid(output.answer, answerLimit)
     )
       fail(output.error);
     return output.answer.trim();
