@@ -386,6 +386,8 @@ const levels = [
   "自动合并 PR、部署并验证预发布环境",
 ];
 const rights = (n) => levels.slice(1, n + 1).join("、");
+// 每次保存都会生成新的 revision。不要用 JSON.stringify 比较：Mac 应用经 Swift 转发数据，字段顺序每次可能不同。
+const policyKey = (a) => a?.revision || "default";
 function Accounts() {
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -545,129 +547,301 @@ function Accounts() {
     </article>
   );
 }
-function Automation({ saved, run, busy }) {
-  const [level, setLevel] = useState(saved?.level || 0),
-    [paused, setPaused] = useState(!!saved?.paused),
-    [confirmed, setConfirmed] = useState(false);
-  const active = level > 0 && !paused;
-  const fields = [
-    ["test", "L3 · 测试脚本名（npm run）", "test", 3],
-    ["repo", "L4 · GitHub 仓库", "owner/name", 4],
-    ["base", "目标分支", "main", 4],
-    ["workflow", "L5 · 预发布工作流文件", "deploy.yml", 5],
-    ["verifyUrl", "公开验证地址", "https://staging.example.com", 5],
+const segment = /^[a-zA-Z0-9_@-][a-zA-Z0-9_@.-]*$/;
+const pathOk = (p) => p.length <= 240 && p.split("/").every((n) => segment.test(n) && !n.endsWith("."));
+const lineList = (v) =>
+  String(v || "")
+    .split("\n")
+    .map((l) => l.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+const automationFields = [
+  ["test", "L3 · 测试脚本名（npm run）", "test", 3],
+  ["repo", "L4 · GitHub 仓库", "owner/name", 4],
+  ["base", "目标分支", "main", 4],
+  ["workflow", "L5 · 预发布工作流文件", "deploy.yml", 5],
+  ["verifyUrl", "公开验证地址", "https://staging.example.com", 5],
+];
+function draftOf(saved) {
+  const d = {
+    paths: saved?.paths?.join("\n") || "",
+    files: saved?.files?.join("\n") || "",
+  };
+  for (const [name] of automationFields)
+    d[name] = saved?.[name] || (name === "base" ? "main" : "");
+  return d;
+}
+// 与 policy.mjs 的保存校验保持一致，用于在页面上提示缺失项。
+function setupSteps(level, draft, agents) {
+  const paths = lineList(draft.paths),
+    files = lineList(draft.files);
+  const member = (id) => agents.find((a) => a.id === id && a.provider);
+  const base = draft.base.trim(),
+    url = URL.parse(draft.verifyUrl.trim());
+  const steps = [
+    {
+      min: 1,
+      title: "准备 Git 仓库",
+      body: "项目目录须是 Git 仓库根目录。执行只读取已提交的 HEAD，未提交的改动不会被发送或修改。",
+      code: "git status\ngit add <文件> && git commit -m \"准备自动化\"",
+    },
+    {
+      min: 1,
+      title: "填写可访问的目录或文件",
+      body: "每行一个相对路径，不用通配符、不以 / 开头。排除隐藏目录、node_modules、package.json、.env、密钥等文件。例如 src 或 src/widgets。",
+      ok: paths.length > 0 && paths.length <= 25 && paths.every(pathOk),
+    },
+    {
+      min: 1,
+      title: "填写发送给模型的文件",
+      body: "逐个列出文件（不能是目录），且每个文件都要位于上一栏的范围内。例如 src/widgets/Button.tsx。上下文合计不超过 24000 字符。",
+      ok:
+        files.length > 0 &&
+        files.length <= 25 &&
+        files.every(
+          (f) => pathOk(f) && paths.some((d) => f === d || f.startsWith(d + "/"))
+        ),
+    },
+    {
+      min: 2,
+      title: "配置全栈与独立审查成员",
+      body: "在「Agent 团队」中为「全栈」和「独立审查与测试」选择提供商、账号和模型并保存。L2 起由全栈修改、独审复核。",
+      ok: !!(member("fullstack") && member("review")),
+    },
+    {
+      min: 3,
+      title: "安装并启动 Docker",
+      body: "测试在禁网的临时容器中运行，不会临时下载依赖。有依赖的项目需准备预置 /opt/deps/node_modules 的镜像，并用 AGENT_DESK_TEST_IMAGE 指定（见 README 第 4 节）。",
+      code: "docker info\ndocker pull node:22-bookworm-slim",
+    },
+    {
+      min: 3,
+      title: "填写测试脚本名",
+      body: "只填 package.json 中 scripts 的名称，例如 test，不要写成 npm run test。请先核对脚本内容。",
+      ok: /^[a-zA-Z0-9_][\w.:-]{0,70}$/.test(draft.test.trim()),
+    },
+    {
+      min: 4,
+      title: "登录 GitHub CLI",
+      body: "在运行 AgentDesk 的主机上登录，只授予目标仓库所需权限。",
+      code: "gh auth login\ngh auth setup-git\ngh auth status",
+    },
+    {
+      min: 4,
+      title: "填写 GitHub 仓库和目标分支",
+      body: "仓库写成 owner/name，必须与本地 origin 完全一致（可用 git remote get-url origin 核对）。目标分支不能含 prod/prd。",
+      code: "git remote get-url origin",
+      ok:
+        /^[\w-]+\/[\w-][\w.-]*$/.test(draft.repo.trim()) &&
+        /^[\w-][\w./-]*$/.test(base) &&
+        !base.includes("..") &&
+        !/prod|\bprd\b/i.test(base) &&
+        (level < 5 || base === "main"),
+      note: level >= 5 && base !== "main" ? "L5 的目标分支必须是 main" : "",
+    },
+    {
+      min: 5,
+      title: "在 GitHub 打开自动合并与分支保护",
+      body: "管理员在 Settings → General → Pull Requests 勾选 Allow auto-merge；在 Settings → Branches 为 main 配置经典分支保护：要求必需状态检查，并勾选对管理员生效（Do not allow bypassing）。使用 Rulesets 的仓库暂不支持。",
+    },
+    {
+      min: 5,
+      title: "准备预发布工作流",
+      body: "在 .github/workflows/ 下准备由 push 到 main 触发的预发布工作流，其中须有名为 deploy 的任务。只部署到预发布环境，文件名和地址不能含 prod、localhost。",
+      code: "on:\n  push:\n    branches: [main]\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      # 部署到预发布环境",
+    },
+    {
+      min: 5,
+      title: "填写工作流文件名和验证地址",
+      body: "工作流只填文件名，例如 deploy.yml。验证地址须是公开的 https 地址，不带账号、查询参数或 #，合并部署后会请求它确认返回成功。",
+      ok:
+        /^[\w-]+[\w.-]*\.ya?ml$/.test(draft.workflow.trim()) &&
+        url?.protocol === "https:" &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        url.hostname.includes(".") &&
+        !/prod|\bprd\b|localhost/i.test(draft.workflow + url.href),
+    },
   ];
-  function save(e) {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    const lines = (name) =>
-      form
-        .get(name)
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
-    const automation = {
-      level,
-      paused,
-      paths: lines("paths"),
-      files: lines("files"),
-    };
-    for (const [name] of fields) automation[name] = form.get(name).trim();
-    run("saveAutomation", { automation, confirmed: active && confirmed });
-  }
-  return (
-    <form
-      className="panel padded automation"
-      onSubmit={save}
-      onChange={(e) => {
-        if (e.target.name !== "confirmed") setConfirmed(false);
-      }}
-    >
-      <div className="flex">
-        <h2>项目自动化</h2>
-        <small>
-          已保存 · L{saved?.level || 0} {saved?.paused && "已暂停"}
-        </small>
-      </div>
-      <label>
-        最高权限
-        <select value={level} onChange={(e) => setLevel(Number(e.target.value))}>
-          {levels.map((title, i) => (
-            <option key={i} value={i}>
-              L{i} · {title}
-            </option>
-          ))}
-          <option disabled>L6 · 生产发布（仅人工）</option>
-        </select>
-      </label>
-      <label className="permission">
-        <input
-          type="checkbox"
-          checked={paused}
-          onChange={(e) => setPaused(e.target.checked)}
-        />
-        暂停项目自动化（保存后生效）
-      </label>
-      <p>权限逐级累加。每次提需求仍需单独勾选。L6 生产发布始终由人工操作。</p>
-      <div className="twocol">
-        <label>
-          可访问的目录或文件（相对路径，每行一项）
-          <textarea
-            name="paths"
-            rows={4}
-            required={active}
-            defaultValue={saved?.paths?.join("\n")}
-            placeholder="src/components"
-          />
-        </label>
-        <label>
-          发送给模型的文件（相对路径，每行一项）
-          <textarea
-            name="files"
-            rows={4}
-            required={active}
-            defaultValue={saved?.files?.join("\n")}
-            placeholder="src/components/Button.tsx"
-          />
-        </label>
-      </div>
-      <p>
-        请逐个列出范围内已获授权的文件，勿包含密钥和个人信息。L3 起会执行仓库中的 npm
-        脚本，请先核对脚本内容。
+  return steps.filter((s) => s.min <= level);
+}
+function SetupGuide({ level, steps }) {
+  if (!level)
+    return (
+      <p className="setup-hint">
+        L0 无需配置，只做文本分析与派工。选择更高等级后，这里会列出逐步配置说明。
       </p>
-      <div className="twocol">
-        {fields.map(([name, title, hint, min]) => (
-          <label key={name}>
-            {title}
-            <input
-              name={name}
-              placeholder={hint}
-              required={active && level >= min}
-              defaultValue={saved?.[name] || (name === "base" ? "main" : "")}
-            />
-          </label>
+    );
+  const pending = steps.filter((s) => s.ok === false);
+  return (
+    <details className="setup-guide" open>
+      <summary>
+        L{level} 配置引导 ·{" "}
+        {pending.length ? "还有 " + pending.length + " 项待填写" : "表单已填写完整"}
+      </summary>
+      <p>
+        按顺序完成以下步骤。带「待填写」的项目会在本页实时检查；「手动核对」的项目需在终端或 GitHub
+        中自行确认，AgentDesk 执行时会再次校验。
+      </p>
+      <ol>
+        {steps.map((s) => (
+          <li key={s.title} className={s.ok === undefined ? "manual" : s.ok ? "done" : "todo"}>
+            <b>
+              {s.title}
+              <span className="setup-state">
+                {s.ok === undefined ? "手动核对" : s.ok ? "已完成" : "待填写"}
+              </span>
+            </b>
+            <span>{s.body}</span>
+            {s.note && <em>{s.note}</em>}
+            {s.code && <pre>{s.code}</pre>}
+          </li>
         ))}
-      </div>
-      {active && (
-        <label className="permission intake-note">
-          <input
-            type="checkbox"
-            name="confirmed"
-            checked={confirmed}
-            required
-            onChange={(e) => setConfirmed(e.target.checked)}
-          />
-          我确认已获授权，可在上述范围内{rights(level)}。
-        </label>
-      )}
-      <div>
-        <button className="btn primary" disabled={busy || (active && !confirmed)}>
-          保存自动化设置
-        </button>
-      </div>
-    </form>
+      </ol>
+    </details>
   );
 }
+const Automation = React.memo(
+  function Automation({ saved, run, busy, agents }) {
+    // 下拉框不受控：页面每 2.5 秒同步一次，受控 select 会在 WebKit 菜单打开时被重写回 L0。
+    const [level, setLevel] = useState(saved?.level || 0),
+      [paused, setPaused] = useState(!!saved?.paused),
+      [confirmed, setConfirmed] = useState(false),
+      [draft, setDraft] = useState(() => draftOf(saved));
+    const active = level > 0 && !paused;
+    const steps = setupSteps(level, draft, agents);
+    const missing = active ? steps.filter((s) => s.ok === false) : [];
+    function save(e) {
+      e.preventDefault();
+      const form = new FormData(e.currentTarget);
+      const automation = {
+        level,
+        paused,
+        paths: lineList(form.get("paths")),
+        files: lineList(form.get("files")),
+      };
+      for (const [name] of automationFields) automation[name] = form.get(name).trim();
+      run("saveAutomation", { automation, confirmed: active && confirmed });
+    }
+    return (
+      <form
+        className="panel padded automation"
+        onSubmit={save}
+        onChange={(e) => {
+          const { name, value } = e.target;
+          if (name !== "confirmed") setConfirmed(false);
+          if (name in draft) setDraft((d) => ({ ...d, [name]: value }));
+        }}
+      >
+        <div className="flex">
+          <h2>项目自动化</h2>
+          <small>
+            已保存 · L{saved?.level || 0} {saved?.paused && "已暂停"}
+          </small>
+        </div>
+        <label>
+          最高权限
+          <select
+            name="level"
+            defaultValue={saved?.level || 0}
+            onChange={(e) => setLevel(Number(e.target.value))}
+          >
+            {levels.map((title, i) => (
+              <option key={i} value={i}>
+                L{i} · {title}
+              </option>
+            ))}
+            <option disabled>L6 · 生产发布（仅人工）</option>
+          </select>
+        </label>
+        <label className="permission">
+          <input
+            type="checkbox"
+            checked={paused}
+            onChange={(e) => setPaused(e.target.checked)}
+          />
+          暂停项目自动化（保存后生效）
+        </label>
+        <p>
+          权限逐级累加，选择后需填写对应配置并保存才会生效。每次提需求仍需单独勾选。L6
+          生产发布始终由人工操作。
+        </p>
+        <SetupGuide level={level} steps={steps} />
+        <div className="twocol">
+          <label>
+            可访问的目录或文件（相对路径，每行一项）
+            <textarea
+              name="paths"
+              rows={4}
+              required={active}
+              defaultValue={draft.paths}
+              placeholder="src/components"
+            />
+          </label>
+          <label>
+            发送给模型的文件（相对路径，每行一项）
+            <textarea
+              name="files"
+              rows={4}
+              required={active}
+              defaultValue={draft.files}
+              placeholder="src/components/Button.tsx"
+            />
+          </label>
+        </div>
+        <p>
+          请逐个列出范围内已获授权的文件，勿包含密钥和个人信息。L3 起会执行仓库中的 npm
+          脚本，请先核对脚本内容。
+        </p>
+        <div className="twocol">
+          {automationFields.map(([name, title, hint, min]) => (
+            <label key={name} className={level >= min ? "" : "muted-field"}>
+              {title}
+              <input
+                name={name}
+                placeholder={hint}
+                required={active && level >= min}
+                defaultValue={draft[name]}
+              />
+            </label>
+          ))}
+        </div>
+        {active && (
+          <label className="permission intake-note">
+            <input
+              type="checkbox"
+              name="confirmed"
+              checked={confirmed}
+              required
+              onChange={(e) => setConfirmed(e.target.checked)}
+            />
+            我确认已获授权，可在上述范围内{rights(level)}。
+          </label>
+        )}
+        {missing.length > 0 && (
+          <p className="setup-missing" role="status">
+            保存前还需完成：{missing.map((s) => s.title).join("、")}。
+          </p>
+        )}
+        <div>
+          <button
+            className="btn primary"
+            disabled={busy || (active && (!confirmed || missing.length > 0))}
+          >
+            保存自动化设置
+          </button>
+        </div>
+      </form>
+    );
+  },
+  (a, b) =>
+    a.busy === b.busy &&
+    a.run === b.run &&
+    policyKey(a.saved) === policyKey(b.saved) &&
+    JSON.stringify(a.agents.map((x) => [x.id, x.provider])) ===
+      JSON.stringify(b.agents.map((x) => [x.id, x.provider]))
+);
 function ProjectLibrary({
   projectId,
   bridge,
@@ -1313,7 +1487,10 @@ function App() {
     seq = useRef(0),
     timer = useRef(),
     search = useRef(),
-    main = useRef();
+    main = useRef(),
+    runRef = useRef();
+  // 稳定的 run 引用，避免轮询时重渲染只在保存时调用它的表单。
+  const [stableRun] = useState(() => (...args) => runRef.current(...args));
   const { project: p, projects = [], tasks = [] } = data || {},
     agents = p?.agents || [],
     tickets = tasks.filter((t) => t.shared);
@@ -1399,6 +1576,7 @@ function App() {
     main.current?.scrollTo(0, 0);
     if (n === 4) setDate(today());
   }
+  runRef.current = run;
   async function run(action = "snapshot", payload = {}, manual = false) {
     if (lock.current) return;
     const writing = action !== "snapshot" || manual;
@@ -1880,7 +2058,7 @@ function App() {
                 Git 共享，请只提交脱敏内容，勿填密钥或个人信息。
               </p>
               {creating && (
-                <div key={JSON.stringify(automation)}>
+                <div key={policyKey(automation)}>
                   <label className="permission">
                     <input type="checkbox" name="implement" disabled={!enabled} />
                     本次启用项目自动化 · L{level} {automation?.paused && "（已暂停）"}
@@ -2677,10 +2855,11 @@ function App() {
                   <>
                     <Accounts />
                     <Automation
-                      key={JSON.stringify(p.automation)}
+                      key={policyKey(p.automation)}
                       saved={p.automation}
-                      run={run}
+                      run={stableRun}
                       busy={busy}
+                      agents={p.agents || []}
                     />
                   </>
                 )}

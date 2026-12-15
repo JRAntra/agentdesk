@@ -20,6 +20,16 @@ process.env.AGENT_DESK_SAMPLE_ROOT = root;
 const second = join(home, "Second");
 mkdirSync(second);
 let browser;
+const shuffleKeys = (v) =>
+  Array.isArray(v)
+    ? v.map(shuffleKeys)
+    : v && typeof v === "object"
+      ? Object.fromEntries(
+          Object.entries(v)
+            .sort(() => Math.random() - 0.5)
+            .map(([k, x]) => [k, shuffleKeys(x)])
+        )
+      : v;
 try {
   const { readRoute } = await import("./routes.mjs");
   const { apply } = await import("./store.mjs");
@@ -53,18 +63,21 @@ try {
       copied = payload.text;
       return true;
     }
-    return await apply(action, payload, {
-      kick: () => {},
-      chat: (projectId, id) =>
-        setTimeout(
-          () =>
-            finishChat(projectId, id, {
-              text: "目前有一项需求待验收。",
-              proposal: { title: "日报支持导出", description: "导出当日日报" },
-            }),
-          100
-        ),
-    });
+    // The Mac app relays results through Swift dictionaries, which do not keep key order.
+    return shuffleKeys(
+      await apply(action, payload, {
+        kick: () => {},
+        chat: (projectId, id) =>
+          setTimeout(
+            () =>
+              finishChat(projectId, id, {
+                text: "目前有一项需求待验收。",
+                proposal: { title: "日报支持导出", description: "导出当日日报" },
+              }),
+            100
+          ),
+      })
+    );
   });
   await page.goto(new URL("./dist/index.html", import.meta.url).href);
   const click = (name, scope = page) =>
@@ -227,6 +240,13 @@ try {
     await page.locator("main").evaluate((main) => (main.scrollTop = 0));
     await shot("AgentDesk-platforms");
   }
+  // A pending choice must survive several 2.5 s sync cycles.
+  await page.locator(".automation select").selectOption("5");
+  await input("paths").fill("src");
+  await page.getByText(/L5 配置引导/).waitFor();
+  await page.waitForTimeout(6000);
+  assert.equal(await page.locator(".automation select").inputValue(), "5");
+  assert.equal(await input("paths").inputValue(), "src");
   await page.locator(".automation select").selectOption("3");
   await input("paths").fill("src");
   await input("files").fill("src/index.js");
