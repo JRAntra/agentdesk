@@ -1699,3 +1699,127 @@ form label.permission {
 .automation .muted-field {
   opacity: 0.55;
 }
+
+/* 辅助配置 */
+.assistant-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 4px 0 12px;
+  padding: 12px 16px;
+  border: 1px solid #c9d1f5;
+  border-radius: 10px;
+  background: #f2f5ff;
+}
+.assistant-offer b {
+  margin-right: 6px;
+}
+.assistant-offer .btn,
+.assistant > .flex b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.assistant-offer svg,
+.assistant > .flex svg {
+  width: 16px;
+  height: 16px;
+}
+.assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 4px 0 16px;
+  padding: 16px 18px;
+  border: 1px solid #c9d1f5;
+  border-radius: 12px;
+  background: #fbfcff;
+}
+.assistant > .flex b svg {
+  color: var(--accent);
+}
+.assistant-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: inside decimal;
+}
+.assistant-steps li {
+  font-size: 13px;
+  color: #52617e;
+}
+.assistant-steps li.current {
+  font-weight: 600;
+  color: inherit;
+}
+.assistant-steps li.skipped {
+  opacity: 0.6;
+}
+.setup-state.ok {
+  color: #138260;
+  background: #e5f7f0;
+}
+.setup-state.todo {
+  color: #356bdb;
+  background: #eaf2ff;
+}
+.setup-state.manual {
+  color: #ac6a10;
+  background: #fff4dd;
+}
+.assistant-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  line-height: 1.65;
+}
+.assistant-tl {
+  padding: 8px 12px;
+  border-radius: 4px 12px 12px 12px;
+  background: #f2f5ff;
+}
+.assistant-does {
+  color: #356bdb;
+}
+.assistant-note {
+  color: #138260;
+}
+.assistant-actions {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.assistant-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.assistant-working svg {
+  width: 16px;
+  animation: chat-spin 1.1s linear infinite;
+}
+.assistant-values {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.assistant-values dt {
+  color: var(--muted);
+}
+.assistant-values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.assistant-values small {
+  display: block;
+  color: var(--muted);
+}

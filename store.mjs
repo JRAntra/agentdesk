@@ -17,7 +17,8 @@ import {
 import { validate, policyFor } from "./policy.mjs";
 import { kick as startWorker } from "./worker.mjs";
 import { initQueue, attachRequirements, enqueue, kickFailed } from "./queue.mjs";
-import { sensitive } from "./events.mjs";
+import { sensitive, projectId as identify } from "./events.mjs";
+import { advise, check as checkSetup, runStep } from "./setup.mjs";
 import {
   initChat,
   chatFor,
@@ -607,7 +608,39 @@ function execute(db, action, payload, dispatch) {
   };
 }
 
+// 辅助配置 reads the project path only. It never writes the automation policy.
+function setupTarget(payload) {
+  const level = payload.level;
+  if (!Number.isInteger(level) || level < 1 || level > 5) throw new Error("请选择 L1 到 L5");
+  const db = connect();
+  const project = db
+    .prepare("SELECT id,name,path FROM projects WHERE id=?")
+    .get(field(payload.projectId, 20));
+  if (!project || identify(project.path) !== project.id)
+    throw new Error("项目路径已改变，请检查项目设置");
+  return { project, level };
+}
+
 export async function apply(action, payload = {}, { kick, chat } = {}) {
+  if (action === "setupCheck") {
+    const { project, level } = setupTarget(payload);
+    return checkSetup(project, level);
+  }
+  if (action === "setupAdvise") {
+    const { project, level } = setupTarget(payload);
+    const goal =
+      payload.goal === undefined || payload.goal === ""
+        ? ""
+        : field(payload.goal, 300);
+    if (sensitive.test(goal)) throw new Error("请移除描述中的敏感信息");
+    return advise(project, level, goal);
+  }
+  if (action === "setupRun") {
+    const { project, level } = setupTarget(payload);
+    if (typeof payload.step !== "string" || !/^[a-z]{2,20}$/.test(payload.step))
+      throw new Error("找不到这一步");
+    return runStep(project, level, payload.step);
+  }
   if (action === "accountStatus") return accountStatus();
   if (action === "listAccounts") return listAccounts();
   if (action === "addAccount")
@@ -677,6 +710,15 @@ export async function serve() {
     try {
       const request = JSON.parse(line);
       id = request.id ?? null;
+      // 辅助配置 may wait minutes for a model or docker pull. Do not hold the queue.
+      if (/^setup[A-Z]/.test(request.action)) {
+        const reply = id;
+        apply(request.action, request.payload).then(
+          (result) => console.log(JSON.stringify({ id: reply, result })),
+          (error) => console.log(JSON.stringify({ id: reply, error: error.message }))
+        );
+        continue;
+      }
       const result = await apply(request.action, request.payload);
       console.log(JSON.stringify({ id, result }));
     } catch (error) {

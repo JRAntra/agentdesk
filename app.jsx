@@ -702,13 +702,335 @@ function SetupGuide({ level, steps }) {
     </details>
   );
 }
+const stepStates = { ok: "已完成", todo: "可代为操作", manual: "需手动处理" };
+// 辅助配置：本机检查 + TL 讲解 + 逐项允许。页面只把步骤 ID 交给本机，命令由本机按检查结果决定。
+function SetupAssistant({ projectId, initial, run, onTeam, onClose }) {
+  const [target, setTarget] = useState(initial || 3),
+    [goal, setGoal] = useState(""),
+    [steps, setSteps] = useState(null),
+    [advice, setAdvice] = useState(null),
+    [consent, setConsent] = useState(""),
+    [skipped, setSkipped] = useState([]),
+    [working, setWorking] = useState(""),
+    [note, setNote] = useState(""),
+    [error, setError] = useState(""),
+    [url, setUrl] = useState("");
+  async function call(label, action, payload) {
+    setWorking(label);
+    setError("");
+    setNote("");
+    try {
+      return await window.desk(action, { projectId, level: target, ...payload });
+    } catch (e) {
+      setError(e.message || String(e));
+    } finally {
+      setWorking("");
+    }
+  }
+  async function start() {
+    const res = await call("正在检查本机环境和仓库…", "setupCheck", {});
+    if (res) {
+      setSteps(res.steps);
+      setSkipped([]);
+      setAdvice(null);
+      setConsent("");
+    }
+  }
+  async function ask() {
+    setConsent("yes");
+    const res = await call("TL 正在阅读项目结构并准备方案，通常需要半分钟到两分钟…", "setupAdvise", {
+      goal: goal.trim(),
+    });
+    if (res) {
+      setSteps(res.steps);
+      setAdvice(res);
+      setUrl(res.values.verifyUrl || "");
+    } else setConsent("");
+  }
+  async function perform(step) {
+    const res = await call(step.does || "正在执行…", "setupRun", { step: step.id });
+    if (res) {
+      setSteps(res.steps);
+      setNote(res.message);
+    }
+  }
+  async function recheck() {
+    const res = await call("正在重新检查…", "setupCheck", {});
+    if (res) setSteps(res.steps);
+  }
+  const values = advice?.values;
+  const blocking = values
+    ? [
+        !values.paths.length || !values.files.length ? "可修改范围和上下文文件" : "",
+        target >= 3 && !values.test ? "测试脚本" : "",
+        target >= 4 && !values.repo ? "GitHub 仓库" : "",
+        target >= 5 && !values.workflow ? "预发布工作流" : "",
+        target >= 5 && !validHttps(url) ? "预发布验证地址" : "",
+      ].filter(Boolean)
+    : [];
+  function save() {
+    const automation = {
+      level: target,
+      paused: false,
+      paths: values.paths,
+      files: values.files,
+      test: target >= 3 ? values.test : "",
+      repo: target >= 4 ? values.repo : "",
+      base: target >= 4 ? values.base : "main",
+      workflow: target >= 5 ? values.workflow : "",
+      verifyUrl: target >= 5 ? url.trim() : "",
+    };
+    run("saveAutomation", { automation, confirmed: true });
+  }
+  const pending = steps?.filter((s) => s.state !== "ok" && !skipped.includes(s.id)) ?? [];
+  const current = consent ? pending[0] : undefined;
+  const explain = (id) =>
+    advice?.explain?.[id] && <p className="assistant-tl">TL：{advice.explain[id]}</p>;
+  let card;
+  if (working) card = <p className="assistant-working"><Loader />{working}</p>;
+  else if (!steps)
+    card = (
+      <>
+        <p>
+          先选择要开启的等级。TL 会检查本机环境和 GitHub 仓库，再一步步带你完成配置。
+          所有会改动本机或 GitHub 的操作都会先说明并征求你的同意，你只需要点「允许」或「不允许」。
+        </p>
+        <div className="twocol">
+          <label>
+            目标等级
+            <select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
+              {levels.slice(1).map((title, i) => (
+                <option key={i} value={i + 1}>
+                  L{i + 1} · {title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            希望团队主要处理哪部分？（可选）
+            <input
+              value={goal}
+              maxLength={300}
+              onChange={(e) => setGoal(e.target.value)}
+              placeholder="例如：首页和登录界面"
+            />
+          </label>
+        </div>
+        <div className="flex assistant-actions">
+          <button type="button" className="btn primary" onClick={start}>
+            开始检查
+          </button>
+        </div>
+      </>
+    );
+  else if (!consent)
+    card = (
+      <div className="assistant-card">
+        <b>允许 TL 读取项目结构吗？</b>
+        <p>
+          将发送给技术负责人的模型：已提交文件的路径和大小、package.json 中的脚本、工作流摘要和上面的检查结果。
+          不发送任何文件内容。会消耗一次模型额度。
+        </p>
+        <div className="flex assistant-actions">
+          <button type="button" className="btn primary" onClick={ask}>
+            允许
+          </button>
+          <button type="button" className="btn" onClick={() => setConsent("no")}>
+            不允许，我自己填写
+          </button>
+        </div>
+      </div>
+    );
+  else if (current)
+    card = (
+      <div className="assistant-card">
+        <b>
+          {current.title}
+          <span className={"setup-state " + current.state}>{stepStates[current.state]}</span>
+        </b>
+        {explain(current.id)}
+        <p>{current.detail}</p>
+        {current.state === "todo" ? (
+          <>
+            <p className="assistant-does">允许后将：{current.does}</p>
+            <div className="flex assistant-actions">
+              <button type="button" className="btn primary" onClick={() => perform(current)}>
+                允许
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setSkipped((s) => [...s, current.id])}
+              >
+                不允许，跳过
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="flex assistant-actions">
+            {current.link === "team" && (
+              <button type="button" className="btn" onClick={onTeam}>
+                前往 Agent 团队
+              </button>
+            )}
+            <button type="button" className="btn primary" onClick={recheck}>
+              我已处理，重新检查
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setSkipped((s) => [...s, current.id])}
+            >
+              先跳过
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  else if (consent === "yes" && values)
+    card = (
+      <div className="assistant-card">
+        <b>确认 L{target} 配置</b>
+        {advice.summary && <p className="assistant-tl">TL：{advice.summary}</p>}
+        {explain("values")}
+        <dl className="assistant-values">
+          <dt>可修改范围</dt>
+          <dd>
+            {values.paths.join("、") || "（未选出）"}
+            {advice.reasons.paths && <small>{advice.reasons.paths}</small>}
+          </dd>
+          <dt>发送给模型的文件</dt>
+          <dd>
+            {values.files.join("、") || "（未选出）"}
+            {advice.reasons.files && <small>{advice.reasons.files}</small>}
+          </dd>
+          {target >= 3 && (
+            <>
+              <dt>测试脚本</dt>
+              <dd>
+                {values.test ? "npm run " + values.test : "（未选出）"}
+                {advice.reasons.test && <small>{advice.reasons.test}</small>}
+              </dd>
+            </>
+          )}
+          {target >= 4 && (
+            <>
+              <dt>GitHub 仓库 · 目标分支</dt>
+              <dd>{(values.repo || "（未识别）") + " · " + values.base}</dd>
+            </>
+          )}
+          {target >= 5 && (
+            <>
+              <dt>预发布工作流</dt>
+              <dd>{values.workflow || "（未找到）"}</dd>
+              <dt>预发布验证地址</dt>
+              <dd>
+                <input
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://staging.example.com"
+                />
+                <small>合并部署后会访问这个地址确认服务正常。只填预发布环境的公开 https 地址。</small>
+              </dd>
+            </>
+          )}
+        </dl>
+        {advice.issues.map((issue) => (
+          <p key={issue} className="setup-missing">{issue}</p>
+        ))}
+        {blocking.length > 0 ? (
+          <p className="setup-missing">
+            还缺少：{blocking.join("、")}。可以补充「希望团队处理的部分」后重新开始，或在下方表单手动填写。
+          </p>
+        ) : (
+          <p className="assistant-does">
+            允许后将保存 L{target} 自动化设置。保存即表示你确认已获授权，可在上述范围内{rights(target)}。之后每次提需求仍需单独勾选。
+          </p>
+        )}
+        <div className="flex assistant-actions">
+          <button type="button" className="btn primary" disabled={blocking.length > 0} onClick={save}>
+            允许并保存
+          </button>
+          <button type="button" className="btn" onClick={() => setSteps(null)}>
+            重新开始
+          </button>
+        </div>
+      </div>
+    );
+  else
+    card = (
+      <div className="assistant-card">
+        <b>检查已完成</b>
+        <p>
+          {consent === "no"
+            ? "请在下方表单填写可修改范围、上下文文件等配置，勾选确认后保存。"
+            : "TL 没有给出可用的配置值，请重新开始或在下方表单手动填写。"}
+          {skipped.length > 0 && " 跳过的步骤可以稍后重新检查。"}
+        </p>
+        <div className="flex assistant-actions">
+          <button type="button" className="btn" onClick={() => setSteps(null)}>
+            重新开始
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    // The assistant lives inside the automation form. Enter must not submit it.
+    <section
+      className="assistant"
+      aria-label="辅助配置"
+      onKeyDown={(e) => e.key === "Enter" && e.target.tagName === "INPUT" && e.preventDefault()}
+    >
+      <div className="flex">
+        <b>
+          <Sparkles /> 辅助配置{steps && " · 目标 L" + target}
+        </b>
+        <button type="button" className="link" onClick={onClose}>
+          关闭
+        </button>
+      </div>
+      {steps && (
+        <ol className="assistant-steps">
+          {steps.map((s) => (
+            <li
+              key={s.id}
+              className={s.state + (skipped.includes(s.id) ? " skipped" : "") + (s === current ? " current" : "")}
+            >
+              {s.title}
+              <span className={"setup-state " + s.state}>
+                {skipped.includes(s.id) ? "已跳过" : stepStates[s.state]}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {note && <p className="assistant-note">{note}</p>}
+      {error && <p className="setup-missing" role="alert">{error}</p>}
+      {card}
+    </section>
+  );
+}
+const validHttps = (href) => {
+  const u = URL.parse((href || "").trim());
+  return !!(
+    u &&
+    u.protocol === "https:" &&
+    !u.username &&
+    !u.password &&
+    !u.search &&
+    !u.hash &&
+    u.hostname.includes(".") &&
+    !/prod|\bprd\b|localhost/i.test(u.href)
+  );
+};
 const Automation = React.memo(
-  function Automation({ saved, run, busy, agents }) {
+  function Automation({ saved, run, busy, agents, projectId, onTeam }) {
     // 下拉框不受控：页面每 2.5 秒同步一次，受控 select 会在 WebKit 菜单打开时被重写回 L0。
     const [level, setLevel] = useState(saved?.level || 0),
       [paused, setPaused] = useState(!!saved?.paused),
       [confirmed, setConfirmed] = useState(false),
-      [draft, setDraft] = useState(() => draftOf(saved));
+      [draft, setDraft] = useState(() => draftOf(saved)),
+      [assisting, setAssisting] = useState(false);
     const active = level > 0 && !paused;
     const steps = setupSteps(level, draft, agents);
     const missing = active ? steps.filter((s) => s.ok === false) : [];
@@ -767,7 +1089,27 @@ const Automation = React.memo(
           权限逐级累加，选择后需填写对应配置并保存才会生效。每次提需求仍需单独勾选。L6
           生产发布始终由人工操作。
         </p>
-        <SetupGuide level={level} steps={steps} />
+        {assisting ? (
+          <SetupAssistant
+            projectId={projectId}
+            initial={level}
+            run={run}
+            onTeam={onTeam}
+            onClose={() => setAssisting(false)}
+          />
+        ) : (
+          <div className="assistant-offer">
+            <span>
+              <b>不想手动填写？</b>
+              TL 会检查环境并一步步带你完成配置，你只需要选择允许或不允许。
+            </span>
+            <button type="button" className="btn primary" onClick={() => setAssisting(true)}>
+              <Sparkles />
+              辅助配置
+            </button>
+          </div>
+        )}
+        {!assisting && <SetupGuide level={level} steps={steps} />}
         <div className="twocol">
           <label>
             可访问的目录或文件（相对路径，每行一项）
@@ -838,6 +1180,8 @@ const Automation = React.memo(
   (a, b) =>
     a.busy === b.busy &&
     a.run === b.run &&
+    a.projectId === b.projectId &&
+    a.onTeam === b.onTeam &&
     policyKey(a.saved) === policyKey(b.saved) &&
     JSON.stringify(a.agents.map((x) => [x.id, x.provider])) ===
       JSON.stringify(b.agents.map((x) => [x.id, x.provider]))
@@ -1488,9 +1832,11 @@ function App() {
     timer = useRef(),
     search = useRef(),
     main = useRef(),
-    runRef = useRef();
+    runRef = useRef(),
+    goRef = useRef();
   // 稳定的 run 引用，避免轮询时重渲染只在保存时调用它的表单。
   const [stableRun] = useState(() => (...args) => runRef.current(...args));
+  const [openTeam] = useState(() => () => goRef.current(2));
   const { project: p, projects = [], tasks = [] } = data || {},
     agents = p?.agents || [],
     tickets = tasks.filter((t) => t.shared);
@@ -1566,6 +1912,7 @@ function App() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setToast(""), 2400);
   }
+  goRef.current = go;
   function go(n, s = "", a = "") {
     setPage(n);
     setStatus(s);
@@ -2860,6 +3207,8 @@ function App() {
                       run={stableRun}
                       busy={busy}
                       agents={p.agents || []}
+                      projectId={p.id}
+                      onTeam={openTeam}
                     />
                   </>
                 )}

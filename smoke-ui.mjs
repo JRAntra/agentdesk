@@ -42,6 +42,7 @@ try {
   });
   page.setDefaultTimeout(5500);
   page.on("pageerror", (e) => errors.push(e));
+  const setupCalls = [];
   let copied = "",
     requestedLogin,
     implementationRequested;
@@ -59,6 +60,29 @@ try {
     }
     if (action === "submitRequirement") implementationRequested = payload.implement;
     if (action === "chooseFolder") return second;
+    // 辅助配置 runs local commands and a model. The smoke test answers for them.
+    if (action === "setupCheck" || action === "setupAdvise" || action === "setupRun") {
+      setupCalls.push({ action, ...payload });
+      const step = (id, title, state, extra = {}) => ({ id, title, state, detail: title + "。", ...extra });
+      const steps = [
+        step("git", "项目是 Git 仓库", "ok"),
+        step("team", "全栈与独立审查成员", "ok"),
+        action === "setupRun"
+          ? step("docker", "启动 Docker", "ok")
+          : step("docker", "启动 Docker", "todo", { action: "startDocker", does: "在本机打开 Docker Desktop。" }),
+        step("script", "测试脚本", "ok"),
+      ];
+      if (action === "setupRun") return { steps, message: "已执行：启动 Docker" };
+      if (action === "setupCheck") return { steps };
+      return {
+        steps,
+        summary: "还需要启动 Docker，其余已就绪。",
+        explain: { docker: "测试要在容器里运行，所以需要 Docker。" },
+        reasons: { files: "与登录页最相关" },
+        values: { paths: ["src"], files: ["src/index.js", "src/login.js"], test: "test", repo: "", base: "main", workflow: "", verifyUrl: "" },
+        issues: [],
+      };
+    }
     if (action === "copyText") {
       copied = payload.text;
       return true;
@@ -267,6 +291,33 @@ try {
   await input("confirmed").check();
   await click("保存自动化设置");
   await page.getByText("已保存 · L3", { exact: true }).waitFor();
+  // 辅助配置: check, allow the TL to read the structure, allow one action, then save.
+  await click("辅助配置");
+  await page.getByLabel("目标等级").selectOption("3");
+  await page.getByLabel(/希望团队主要处理/).fill("登录页");
+  await page.getByLabel(/希望团队主要处理/).press("Enter");
+  await click("开始检查");
+  await page.getByText("允许 TL 读取项目结构吗？").waitFor();
+  await click("允许");
+  await page.getByText("TL：测试要在容器里运行，所以需要 Docker。").waitFor();
+  await page.getByText("允许后将：在本机打开 Docker Desktop。").waitFor();
+  await click("允许");
+  await page.getByText("已执行：启动 Docker").waitFor();
+  await page.getByText("确认 L3 配置").waitFor();
+  await page.getByText("src/index.js、src/login.js").waitFor();
+  await click("允许并保存");
+  // Saving creates a new revision, which closes the assistant.
+  await page.locator(".assistant").waitFor({ state: "detached" });
+  assert.deepEqual(
+    setupCalls.map((c) => [c.action, c.level, c.goal ?? c.step ?? ""]),
+    [
+      ["setupCheck", 3, ""],
+      ["setupAdvise", 3, "登录页"],
+      ["setupRun", 3, "docker"],
+    ]
+  );
+  const assisted = (await apply("snapshot")).project.automation;
+  assert.deepEqual([assisted.level, assisted.files, assisted.test], [3, ["src/index.js", "src/login.js"], "test"]);
   await click("添加项目");
   await click("选择");
   await click("添加项目", page.locator("dialog"));
