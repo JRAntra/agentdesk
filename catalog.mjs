@@ -25,17 +25,11 @@ export const catalog = Object.freeze(
       "gpt-5.6-luna",
       ["low", "medium", "high", "xhigh", "max"],
     ],
-    [
-      "Anthropic",
-      "Claude Opus 5.5",
-      "claude",
-      "claude-opus-5-5",
-      [...common, "max"],
-    ],
+    ["Anthropic", "Claude Opus 5.5", "claude", "claude-opus-5-5", [...common, "max"]],
     ["Google", "Gemini 4 Hydrogen", "gemini", "gemini-4-hydrogen", common],
   ].map(([provider, model, cli, id, efforts]) =>
-    Object.freeze({ provider, model, cli, id, efforts: Object.freeze(efforts) })
-  )
+    Object.freeze({ provider, model, cli, id, efforts: Object.freeze(efforts) }),
+  ),
 );
 export function entryFor({ provider, model }) {
   const name =
@@ -43,8 +37,8 @@ export function entryFor({ provider, model }) {
       ? "Gemini 4 Hydrogen"
       : model;
   return catalog.find(
-    entry =>
-      entry.provider === provider && (entry.model === name || entry.id === name)
+    (entry) =>
+      entry.provider === provider && (entry.model === name || entry.id === name),
   );
 }
 export function resolveRoute(member) {
@@ -64,13 +58,13 @@ export function routingKey(member) {
     member.provider,
     member.model,
     member.effort,
-    ...(member.account === "secondary" ? ["secondary"] : []),
+    ...(member.account && member.account !== "default" ? [member.account] : []),
   ]);
 }
 
 // A pre-1.2 custom label was never consent to route work to another provider.
 export function approvedRoute(member, defaults) {
-  const preset = defaults.find(a => a.id === member.id);
+  const preset = defaults.find((a) => a.id === member.id);
   if (
     member.dispatchVersion !== 1 &&
     (!preset || routingKey(preset) !== routingKey(member))
@@ -78,3 +72,18 @@ export function approvedRoute(member, defaults) {
     throw new Error("请确认派工设置");
   return resolveRoute(member);
 }
+
+export const platforms = Object.freeze(
+  [
+    ["claude", "Anthropic · Claude Code", "claude auth login"],
+    ["codex", "OpenAI · ChatGPT / Codex", "codex login"],
+    ["gemini", "Google · Gemini / Antigravity", "agy login"],
+    ["copilot", "GitHub Copilot", "copilot login"],
+    ["cursor", "Cursor", "cursor-agent login"],
+    ["opencode", "OpenCode", "opencode auth login"],
+    ["deepseek", "DeepSeek · OpenCode", "opencode auth login deepseek"],
+    ["xai", "xAI · Grok / OpenCode", "opencode auth login xai"],
+    ["mistral", "Mistral · OpenCode", "opencode auth login mistral"],
+    ["moonshotai", "Moonshot · Kimi / OpenCode", "opencode auth login moonshotai"],
+  ].map(([id, name, command]) => Object.freeze({ id, name, command })),
+);

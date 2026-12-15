@@ -137,7 +137,7 @@ test("web bridge removes fragment and keeps folder and clipboard calls local", a
   assert.equal(copied, "sample");
   await assert.rejects(
     window.desk("loginAccount", { account: "secondary" }),
-    /login:secondary/
+    /网页端请复制登录命令/
   );
   assert.equal(sent, undefined);
   assert.equal(await window.desk("snapshot"), 42);

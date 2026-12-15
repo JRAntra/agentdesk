@@ -1,5 +1,6 @@
 import {
   catalog,
+  platforms,
   entryFor,
   resolveRoute,
   routingKey,
@@ -195,6 +196,42 @@ function activeRoute(a) {
   }
 }
 
+function AccountField({ entry, current }) {
+  const [profiles, setProfiles] = useState(null);
+  const [choice, setChoice] = useState(current);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    window.desk("listAccounts", {}).then(
+      (items) => setProfiles(items.filter((a) => a.provider === entry.cli)),
+      () => setFailed(true)
+    );
+  }, []);
+  const known = profiles?.some((a) => a.id === current);
+  return (
+    <label>
+      {entry.provider} 账号
+      <select
+        name="account"
+        required
+        value={choice}
+        onChange={(e) => setChoice(e.target.value)}
+      >
+        {!known && (
+          <option value={current}>
+            {failed ? "无法读取账号" : profiles ? "原账号不可用" : "正在读取…"}
+          </option>
+        )}
+        {profiles?.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.label}
+          </option>
+        ))}
+      </select>
+      {failed && <small>保留当前账号。请重新打开成员设置后再切换。</small>}
+    </label>
+  );
+}
+
 function ModelFields({ agent }) {
   const first = entryFor(agent);
   const [selection, setSelection] = useState(() =>
@@ -276,14 +313,12 @@ function ModelFields({ agent }) {
           ))}
         </select>
       </label>
-      {entry?.provider === "Anthropic" && (
-        <label>
-          Claude 账号
-          <select name="account" defaultValue={agent.account || "default"}>
-            <option value="default">默认账号</option>
-            <option value="secondary">第二账号</option>
-          </select>
-        </label>
+      {entry && (
+        <AccountField
+          key={entry.cli}
+          entry={entry}
+          current={changed ? "default" : agent.account || "default"}
+        />
       )}
       {route && (
         <div className="routepreview">
@@ -352,51 +387,161 @@ const levels = [
 ];
 const rights = (n) => levels.slice(1, n + 1).join("、");
 function Accounts() {
-  const [rows, setRows] = useState([]),
-    [busy, setBusy] = useState(false),
-    [msg, setMsg] = useState("");
-  async function check(account) {
+  const [rows, setRows] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState("");
+  const [notice, setNotice] = useState({});
+  async function perform(provider, operation) {
     setBusy(true);
-    setMsg("");
+    setNotice({});
     try {
-      if (account) {
-        await window.desk("loginAccount", { account });
-        setMsg("请在终端完成登录，然后刷新状态。");
-      } else setRows(await window.desk("accountStatus", {}));
+      const message = await operation();
+      setNotice({ provider, message });
     } catch (e) {
-      if (!account) setRows([]);
-      setMsg(e.message || String(e));
+      setNotice({ provider, message: e.message || String(e), error: true });
     } finally {
       setBusy(false);
     }
   }
+  function refresh() {
+    return perform("", async () => {
+      setRows(await window.desk("accountStatus", {}));
+    });
+  }
   useEffect(() => {
-    check();
+    refresh();
   }, []);
+  function add(event, provider) {
+    event.preventDefault();
+    const label = event.currentTarget.elements.label.value.trim();
+    perform(provider, async () => {
+      const row = await window.desk("addAccount", { provider, label });
+      setRows((old) => [...old, { ...row, loggedIn: false }]);
+      setAdding("");
+      return "已添加 " + row.label + "，请完成登录。";
+    });
+  }
+  function login({ provider, id }) {
+    perform(provider, async () => {
+      if (window.agentDeskWeb) {
+        await window.desk("copyText", {
+          text: "node login.mjs " + provider + " " + id,
+        });
+        return "已复制。请在服务主机的 AgentDesk 目录运行，完成后刷新状态。";
+      }
+      await window.desk("loginAccount", { provider, account: id });
+      return "在终端按回车开始登录，按平台提示授权后刷新状态。";
+    });
+  }
+  const note = (provider) =>
+    notice.provider === provider &&
+    notice.message && (
+      <div role="status" className={notice.error ? "unconfigured" : "intake-note"}>
+        {notice.message}
+      </div>
+    );
   return (
     <article className="panel padded accounts">
       <div className="flex">
-        <h2>Claude 账号</h2>
-        <button className="btn" disabled={busy} onClick={() => check()}>
+        <h2>平台账号</h2>
+        <button className="btn" disabled={busy} onClick={refresh}>
           <RefreshCw />
           刷新状态
         </button>
       </div>
       <p>
-        登录后，在「Agent 团队」中为每位 Claude 成员选择账号。登录状态不代表剩余额度。
+        显示本机 CLI 默认账号和在此添加的账号。可在「Agent 团队」为成员指定派工账号。
       </p>
-      {rows.map((a) => (
-        <div key={a.id} className="flex account-line">
-          <b>{a.id === "secondary" ? "第二账号" : "默认账号"}</b>
-          <span className={a.loggedIn ? "enabled" : "unconfigured"}>
-            {a.error || (a.loggedIn ? "已登录" : "未登录")}
-          </span>
-          <button className="btn" disabled={busy} onClick={() => check(a.id)}>
-            在终端登录
-          </button>
-        </div>
-      ))}
-      <small role="status">{busy ? "正在连接 Claude…" : msg}</small>
+      {note("")}
+      <div className="platform-grid" aria-busy={busy}>
+        {platforms.map(({ id, name, command }) => {
+          const models = catalog.filter((m) => m.cli === id);
+          const accounts = rows.filter((a) => a.provider === id);
+          return (
+            <section key={id} data-platform={id} className="platform">
+              <div className="flex">
+                <h3>{name}</h3>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy || adding === id}
+                  onClick={() => {
+                    setAdding(id);
+                    setNotice({});
+                  }}
+                >
+                  <Plus />
+                  添加账号
+                </button>
+              </div>
+              <div className="platform-meta">
+                <code>{command}</code>
+                {models.length ? (
+                  <details>
+                    <summary>{models[0].model}{models.length > 1 ? " 等 " + models.length + " 个模型" : ""}</summary>
+                    <ul>
+                      {models.map((m) => (
+                        <li key={m.id}>{m.model}</li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : (
+                  <small>仅管理登录，暂不支持派工</small>
+                )}
+              </div>
+              {!accounts.length && (
+                <small>{busy ? "正在查询账号…" : "暂无账号信息"}</small>
+              )}
+              {accounts.map((a) => (
+                <div key={a.id} className="flex account-line">
+                  <div>
+                    <div className="profile-status">
+                      <b>{a.label}</b>
+                      <span
+                        className={a.loggedIn && !a.error ? "enabled" : "unconfigured"}
+                      >
+                        {a.error ||
+                          (a.loggedIn === true
+                            ? "已登录"
+                            : a.loggedIn === false
+                              ? "未登录"
+                              : "状态待确认")}
+                      </span>
+                    </div>
+                    {a.identity && <small>{a.identity}</small>}
+                  </div>
+                  <button className="btn" disabled={busy} onClick={() => login(a)}>
+                    {window.agentDeskWeb
+                      ? "复制登录命令"
+                      : a.loggedIn
+                        ? "重新登录"
+                        : "在终端登录"}
+                  </button>
+                </div>
+              ))}
+              {adding === id && (
+                <form className="profile-add" onSubmit={(e) => add(e, id)}>
+                  <input
+                    name="label"
+                    aria-label="账号别名"
+                    placeholder="别名（可选）"
+                    autoFocus
+                    maxLength={32}
+                    disabled={busy}
+                  />
+                  <button type="submit" className="btn primary" disabled={busy}>
+                    确认添加
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setAdding("")}>
+                    取消
+                  </button>
+                </form>
+              )}
+              {note(id)}
+            </section>
+          );
+        })}
+      </div>
     </article>
   );
 }
@@ -1179,7 +1324,17 @@ function App() {
         ? historicalNames.get(id) + "（历史 · " + id + "）"
         : id,
     };
+  const [profiles, setProfiles] = useState([]);
+  useEffect(() => {
+    if (page === 2)
+      window.desk("listAccounts", {}).then(setProfiles, () => setProfiles([]));
+  }, [page]);
   function teamCard(a) {
+    const cli = entryFor(a)?.cli;
+    const account = a.account || "default";
+    const profile = profiles.find(
+      (item) => item.provider === cli && item.id === account
+    );
     return (
       <article key={a.id} className="panel">
         <button
@@ -1194,8 +1349,14 @@ function App() {
           </div>
           <small>
             {a.provider}
-            {a.provider === "Anthropic" &&
-              (a.account === "secondary" ? " · 第二账号" : " · 默认账号")}
+            {cli &&
+              " · " +
+                (profile?.label ||
+                  (account === "default"
+                    ? "默认账号"
+                    : account === "secondary"
+                      ? "第二账号"
+                      : "自定义账号"))}
             　/　{a.id}
           </small>
           <b>{entryFor(a)?.model || a.model}</b>
@@ -2242,7 +2403,7 @@ function App() {
                           "按本地日期汇总当日有更新的任务，每项取当天最后一条记录。",
                           "管理项目名称和本机目录。",
                           "了解自动派工和外部工具接入。",
-                          "管理本机 Claude 登录和当前项目的自动化权限。",
+                          "管理本机各平台账号和当前项目的自动化权限。",
                           "在 .agentdesk/ 中查看使用指南、项目进度和工单记录。",
                           "和 Tech Leader 交流问题、同步进度，随时提交全自动化需求。",
                         ][page]

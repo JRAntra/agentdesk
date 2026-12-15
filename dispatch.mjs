@@ -52,7 +52,7 @@ export async function run(
   onFirstOutput,
   account
 ) {
-  const env = await cliEnvironment(command === "claude" ? account : "default");
+  const env = await cliEnvironment(account, command);
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const child = spawn(cli[command], args, {
@@ -181,7 +181,7 @@ export async function delegate(
   if (expectedProvider !== provider) return { error: "provider_changed" };
   if (
     expectedAccount !== undefined &&
-    (provider !== "claude" || expectedAccount !== (route.account ?? "default"))
+    expectedAccount !== (route.account ?? "default")
   )
     return { error: "account_changed" };
   const brief = Object.hasOwn(briefs, role)

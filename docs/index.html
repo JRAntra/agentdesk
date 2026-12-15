@@ -6,7 +6,7 @@
     <title>AgentDesk · 自托管 AI 团队看板</title>
     <meta
       name="description"
-      content="在本机管理多个项目，为不同角色配置模型和 Claude 账号，跟踪需求、任务与验收记录。AgentDesk 采用 MIT 许可证。"
+      content="在本机管理多个项目，为不同角色配置模型和平台账号，跟踪需求、任务与验收记录。AgentDesk 采用 MIT 许可证。"
     />
     <link
       rel="icon"
@@ -607,8 +607,7 @@
             <b class="num caption-4">02 / TEAM</b>
             <h3 class="heading-6">角色各选模型</h3>
             <p>
-              给负责人、开发和审查成员分别配置模型与推理强度。使用 Claude
-              时，还能按角色指定两个账号中的一个。
+              给负责人、开发和审查成员分别配置模型与推理强度。使用 Claude、Codex 或 Gemini 时，可为每位成员指定登录账号。
             </p>
           </article>
           <article>
@@ -668,10 +667,9 @@ ssh -N -L 127.0.0.1:4317:127.0.0.1:4317 user@server</code></pre>
             </p>
           </details>
           <details>
-            <summary>两个 Claude 账号怎样分开？</summary>
+            <summary>同一平台的多个账号怎样分开？</summary>
             <p>
-              默认账号沿用本机 Claude
-              配置，第二账号有独立配置目录。分别登录后为成员选择账号，派工失败不会自动切换。
+              默认账号沿用本机客户端配置，新增账号使用独立目录。分别登录后为成员选择账号，派工失败不会自动切换。
             </p>
           </details>
           <details>

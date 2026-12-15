@@ -22,6 +22,8 @@ const actions = new Set([
   "accountStatus",
   "sendChat",
   "clearChat",
+  "addAccount",
+  "listAccounts",
 ]);
 const files = new Map([
   ["/", ["dist/index.html", "text/html"]],

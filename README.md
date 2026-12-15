@@ -1,10 +1,22 @@
 # AgentDesk
 
-**A self-hosted desk for AI engineering teams.** Manage multiple projects, choose each role's model and effort, connect two Claude Code logins, and move authorized requests through isolated changes, tests, review and GitHub delivery.
+**A self-hosted desk for AI engineering teams.** Manage multiple projects, choose each role's model and effort, manage multiple CLI profiles per platform, and move authorized requests through isolated changes, tests, review and GitHub delivery.
 
 [交互演示 / Demo](https://jrantra.github.io/agentdesk/) · [下载 / Releases](https://github.com/JRAntra/agentdesk/releases/latest) · [安全边界](SECURITY.md) · [MIT](LICENSE)
 
 公共演示使用固定示例，不连接模型或私人仓库。真实管理端可安装在自己的 Mac 或 Linux 主机上，通过浏览器访问。单人管理，不提供共享账号或公共多租户服务。
+
+## 2.2 · 平台账号
+
+| 平台 | 终端登录命令 | 用途 |
+|---|---|---|
+| Claude Code | `claude auth login` | 账号与派工 |
+| OpenAI Codex | `codex login` | 账号与派工 |
+| Gemini / Antigravity | `agy login` | 账号与派工 |
+| GitHub Copilot、Cursor | `copilot login`、`cursor-agent login` | 账号管理 |
+| OpenCode 及其 DeepSeek、xAI、Mistral、Moonshot 集成 | `opencode auth login` 或指定集成 ID | 账号管理，需支持此命令的 OpenCode 版本 |
+
+打开「账号与自动化」查看本机默认 CLI 登录和所有已添加的账号。按平台添加账号，可以填写别名。每个额外账号都有独立配置目录。旧版 Claude 第二账号继续使用原目录。账号名称、运行配置和 CLI 授权留在本机。不要把凭据填入别名。账号状态来自各 CLI，无法查询时需在该客户端确认。OpenCode 的已配置凭据不保证可用。系统钥匙串可能共享授权，登录后请确认身份。此页不枚举浏览器会话、任意自定义目录或其他系统用户。
 
 ## 2.1 · 项目交接
 
@@ -44,8 +56,8 @@ npm start
 
 1. 在运行 AgentDesk 的机器上安装并登录需要的客户端。分别使用 [Claude Code](https://code.claude.com/docs/en/authentication)、[Codex CLI](https://developers.openai.com/codex/cli/) 或带有 agy 命令的 [Google Antigravity](https://antigravity.google/)。仅需安装实际使用的提供商。
 2. 进入应用，点「添加项目」，选择 Git 仓库根目录。网页端填写服务主机上的绝对路径。选择标准团队。设置页只在选择项目后可见。
-3. 在「账号与自动化」中检查 Claude 状态。Mac 桌面点对应登录按钮，按提示在浏览器中授权。网页端在服务主机终端用 `claude auth login` 登录默认账号，在本项目目录用 `npm run login:secondary` 登录第二个账号。确认登录页选中不同账号后刷新状态。第二账号使用数据目录内独立的 claude-secondary 配置。更改数据目录后要重新检查。
-4. 在「Agent 团队」点击成员，选择提供商、账号、模型、Effort，保存并同步。默认账号与第二账号互不自动切换。登录状态不代表模型额度或权限。模板型号仅作候选，实际支持取决于本机客户端和订阅。需要适配其他型号时编辑 catalog.mjs 并重建。不会自动替换模型或绕过限额。
+3. 在「账号与自动化」选择平台和账号。Mac 点击「在终端登录」，核对显示的命令后按回车。按 CLI 提示使用浏览器、设备码或 API 密钥授权。网页端复制登录命令，在服务主机的应用源码目录执行，使用与服务相同的系统用户和 AGENT_DESK_HOME。完成后刷新状态。
+4. 在「Agent 团队」点击成员，选择提供商、账号、模型、Effort，保存并同步。派工不会自动切换账号。登录状态不代表模型额度或权限。模板型号仅作候选，实际支持取决于本机客户端和订阅。需要适配其他型号时编辑 catalog.mjs 并重建。不会自动替换模型或绕过限额。
 5. TL 兼需求分析，架构师按需提供约束。执行层包含全栈、交互与体验复核、独立审查与测试、课程和重构。日常「提需求」在「TL 对话」页提交，默认只做文本分工。重大选择在详情答复。「新建任务」仅做手动记录。
 
 ## 3. 设置项目权限

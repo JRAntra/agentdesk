@@ -25,7 +25,7 @@ export function configuration(args = process.argv.slice(2)) {
 }
 
 async function serve({ projectPath, prefix }) {
-  const server = new McpServer({ name: "agentdesk-team", version: "2.1.0" });
+  const server = new McpServer({ name: "agentdesk-team", version: "2.2.0" });
   const roleId = z.string().regex(/^[a-zA-Z0-9_.:-]{1,120}$/);
   function registered() {
     statSync(join(agentDeskHome(), "desk.sqlite"));
@@ -222,11 +222,14 @@ async function serve({ projectPath, prefix }) {
   server.registerTool(
     prefix + "_delegate",
     {
-      description: `Use the latest ${prefix}_health routes[role].provider as expectedProvider. Send only authorized, minimal, anonymized text to a new AgentDesk-configured Claude, Gemini or Codex session. Returns advice to TL. Never send credentials, personal data or private logs.`,
+      description: `Use the latest ${prefix}_health routes[role].provider as expectedProvider and routes[role].account (or "default") as expectedAccount. Send only authorized, minimal, anonymized text to a new AgentDesk-configured Claude, Gemini or Codex session. Returns advice to TL. Never send credentials, personal data or private logs.`,
       inputSchema: {
         role: roleId,
         expectedProvider: z.enum(["gemini", "claude", "codex"]),
-        expectedAccount: z.enum(["default", "secondary"]).optional(),
+        expectedAccount: z
+          .string()
+          .regex(/^(?:default|secondary|p-[a-f0-9]{12})$/)
+          .optional(),
         task: z.string().trim().min(1).max(6000),
         title: z.string().max(360).optional(),
         context: z.string().max(60000).optional(),

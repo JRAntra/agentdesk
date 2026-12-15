@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { sensitive, agentDeskHome, projectId } from "./events.mjs";
 import { routeDefaults } from "./roles.mjs";
+import { assertAccount } from "./accounts.mjs";
 import { approvedRoute } from "./catalog.mjs";
 
 // Read a new committed snapshot on every call. Only route metadata crosses
@@ -35,8 +36,7 @@ export function routesFor(projectPath) {
       try {
         const route = approvedRoute(a, routeDefaults);
         if (a.account !== undefined && a.account !== "default") {
-          if (route.provider !== "claude" || a.account !== "secondary")
-            throw new Error("无效账号");
+          assertAccount(a.account, route.provider);
           entries.set(a.id, Object.freeze({ ...route, account: a.account }));
         } else entries.set(a.id, route);
       } catch {

@@ -12,13 +12,7 @@
     if (action === "copyText")
       return navigator.clipboard.writeText(payload.text);
     if (action === "loginAccount")
-      throw new Error(
-        "请在服务所在主机的 AgentDesk 目录运行 " +
-          (payload.account === "secondary"
-            ? "npm run login:secondary"
-            : "claude auth login") +
-          "，然后刷新状态。"
-      );
+      throw new Error("网页端请复制登录命令，在服务主机的 AgentDesk 目录运行。");
     const response = await fetch("/api", {
       method: "POST",
       mode: "same-origin",

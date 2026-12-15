@@ -20,7 +20,7 @@ export function kick(projectId, id) {
 }
 
 const errors = {
-  account_changed: "Claude 账号已变更，请核对设置后重新提交",
+  account_changed: "派工账号已变更，请核对设置后重新提交",
   provider_changed: "提供商已变更，请核对配置后重试",
   route_unavailable: "请检查成员派工配置",
   model_mismatch: "返回模型与配置不符",
@@ -105,10 +105,7 @@ async function run(job, signal) {
         task,
         context: JSON.stringify(data),
         expectedProvider: job.providers[role],
-        expectedAccount:
-          job.providers[role] === "claude"
-            ? (job.accounts[role] ?? "default")
-            : undefined,
+        expectedAccount: job.accounts[role] ?? "default",
       },
       signal,
       { id, record: stage => queue.recordStage(job, stage) }

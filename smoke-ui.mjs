@@ -33,14 +33,20 @@ try {
   page.setDefaultTimeout(5500);
   page.on("pageerror", (e) => errors.push(e));
   let copied = "",
+    requestedLogin,
     implementationRequested;
   await page.exposeFunction("desk", async (action, payload) => {
     if (action === "accountStatus")
-      return [
-        { id: "default", label: "默认账号", loggedIn: true },
-        { id: "secondary", label: "第二账号", loggedIn: false },
-      ];
-    if (action === "loginAccount") throw new Error("禁止测试登录");
+      return (await apply("listAccounts", {})).map((row) => ({
+        ...row,
+        loggedIn: row.provider === "claude" ? row.id === "default" : null,
+        identity:
+          row.provider === "claude" && row.id === "default" ? "te***@example.test" : "",
+      }));
+    if (action === "loginAccount") {
+      requestedLogin = payload;
+      return { started: true };
+    }
     if (action === "submitRequirement") implementationRequested = payload.implement;
     if (action === "chooseFolder") return second;
     if (action === "copyText") {
@@ -174,6 +180,53 @@ try {
   await click("账号与自动化");
   await page.getByText("已登录", { exact: true }).waitFor();
   await page.getByText("未登录", { exact: true }).waitFor();
+  await page.getByText("te***@example.test").waitFor();
+  const platform = (id) => page.locator('[data-platform="' + id + '"]');
+  for (const id of ["claude", "codex", "gemini", "copilot", "cursor", "opencode"])
+    await platform(id).getByText("默认账号").waitFor();
+  const codex = platform("codex");
+  await codex.locator("summary").click();
+  await codex.getByText("GPT-6.3 Astra", { exact: true }).waitFor();
+  await codex.locator("summary").click();
+  await click("添加账号", codex);
+  await codex.getByLabel("账号别名").fill("开发账号");
+  await click("确认添加", codex);
+  const extra = codex.locator(".account-line").filter({ hasText: "开发账号" });
+  await click("在终端登录", extra);
+  await codex.getByText(/在终端按回车/).waitFor();
+  const added = (await apply("listAccounts", {})).find((a) => a.label === "开发账号");
+  assert.deepEqual(requestedLogin, { provider: "codex", account: added.id });
+  await page.evaluate(() => {
+    window.agentDeskWeb = true;
+  });
+  await click("刷新状态");
+  await click("复制登录命令", extra);
+  await codex.getByText(/已复制/).waitFor();
+  assert.equal(copied, "node login.mjs codex " + added.id);
+  copied = "";
+  await page.evaluate(() => {
+    window.agentDeskWeb = false;
+  });
+  await click("Agent 团队");
+  await edit("fullstack");
+  await input("account").selectOption(added.id);
+  await save();
+  assert.equal(readRoute(root, "fullstack").account, added.id);
+  await person("fullstack")
+    .getByText(/开发账号/)
+    .waitFor();
+  await edit("fullstack");
+  assert.equal(await input("account").inputValue(), added.id);
+  await input("provider").selectOption("Google");
+  assert.equal(await input("account").inputValue(), "default");
+  await click("取消");
+  await click("账号与自动化");
+  await extra.waitFor();
+  if (process.env.SHOTS) {
+    await page.locator(".toast").waitFor({ state: "hidden" });
+    await page.locator("main").evaluate((main) => (main.scrollTop = 0));
+    await shot("AgentDesk-platforms");
+  }
   await page.locator(".automation select").selectOption("3");
   await input("paths").fill("src");
   await input("files").fill("src/index.js");

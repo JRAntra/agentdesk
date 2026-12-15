@@ -1,18 +1,90 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir } from "node:fs/promises";
+import { lstatSync, mkdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { randomBytes } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { agentDeskHome } from "./events.mjs";
+import { platforms } from "./catalog.mjs";
 
 const execute = promisify(execFile);
-const labels = { default: "默认账号", secondary: "第二账号" };
-
-// Use the same allowlist for status, interactive login and model calls.
-// Never inherit a caller's Claude credentials or change process.env.
-export async function cliEnvironment(account = "default") {
-  if (account !== "default" && account !== "secondary")
-    throw new Error("无效的 Claude 账号");
+function platform(id) {
+  const item = platforms.find((p) => p.id === id);
+  if (!item) throw Error("无效的平台");
+  return item;
+}
+function registry(fn) {
+  const home = resolve(agentDeskHome());
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const file = join(home, "profiles.sqlite");
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw Error("无效的账号目录");
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(
+      "PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, provider TEXT NOT NULL, label TEXT NOT NULL, UNIQUE(provider,label))",
+    );
+    return fn(db);
+  } finally {
+    db.close();
+  }
+}
+function builtins(provider) {
+  return [
+    { provider, id: "default", label: "默认账号" },
+    ...(provider === "claude"
+      ? [{ provider, id: "secondary", label: "第二账号" }]
+      : []),
+  ];
+}
+export function listAccounts() {
+  const extra = registry((db) =>
+    db.prepare("SELECT provider,id,label FROM profiles ORDER BY rowid").all(),
+  );
+  return platforms.flatMap(({ id }) => [
+    ...builtins(id),
+    ...extra
+      .filter((p) => p.provider === id && /^p-[a-f0-9]{12}$/.test(p.id))
+      .map((p) => ({ ...p })),
+  ]);
+}
+export function assertAccount(id, provider) {
+  platform(provider);
+  const row =
+    builtins(provider).find((item) => item.id === id) ||
+    (typeof id === "string" &&
+      /^p-[a-f0-9]{12}$/.test(id) &&
+      listAccounts().find((item) => item.provider === provider && item.id === id));
+  if (!row) throw Error("无效的账号，请重新选择");
+  return row;
+}
+export function addAccount({ provider, label = "" }) {
+  platform(provider);
+  const rows = listAccounts().filter((p) => p.provider === provider);
+  if (
+    typeof label !== "string" ||
+    /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(label) ||
+    label.trim().length > 32
+  )
+    throw Error("请输入最多 32 个字符的账号名称");
+  label = label.trim();
+  if (!label) {
+    let n = rows.length + 1;
+    do {
+      label = "账号 " + n++;
+    } while (rows.some((p) => p.label === label));
+  }
+  if (rows.some((p) => p.label === label)) throw Error("此账号名称已使用");
+  const id = "p-" + randomBytes(6).toString("hex");
+  registry((db) =>
+    db.prepare("INSERT INTO profiles VALUES(?,?,?)").run(id, provider, label),
+  );
+  return { id, provider, label };
+}
+export async function cliEnvironment(account = "default", provider = "claude") {
+  assertAccount(account, provider);
   const home = homedir();
   const env = {
     HOME: home,
@@ -22,9 +94,7 @@ export async function cliEnvironment(account = "default") {
       dirname(process.execPath),
       "/opt/homebrew/bin",
       "/usr/local/bin",
-      ...(process.env.PATH || "")
-        .split(delimiter)
-        .filter(p => p.startsWith("/")),
+      ...(process.env.PATH || "").split(delimiter).filter((p) => p.startsWith("/")),
       "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
     ].join(delimiter),
     LANG: "en_US.UTF-8",
@@ -32,51 +102,141 @@ export async function cliEnvironment(account = "default") {
     ...(process.env.USER ? { USER: process.env.USER } : {}),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  if (account === "secondary") {
-    const dir = resolve(agentDeskHome(), "claude-secondary");
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    if (!(await lstat(dir)).isDirectory()) throw new Error("无效的账号目录");
-    env.CLAUDE_CONFIG_DIR = dir;
+  if (account !== "default") {
+    const dir = resolve(
+      agentDeskHome(),
+      account === "secondary" ? "claude-secondary" : provider + "-" + account,
+    );
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!lstatSync(dir).isDirectory()) throw Error("无效的账号目录");
+    if (provider === "claude") env.CLAUDE_CONFIG_DIR = dir;
+    else if (provider === "codex") env.CODEX_HOME = dir;
+    else {
+      env.HOME = dir;
+      for (const [k, part] of Object.entries({
+        CONFIG: ".config",
+        CACHE: ".cache",
+        DATA: ".local/share",
+        STATE: ".local/state",
+      }))
+        env["XDG_" + k + "_HOME"] = join(dir, part);
+      if (provider === "copilot") env.COPILOT_HOME = join(dir, ".copilot");
+    }
   }
   return env;
 }
 
-export async function accountStatus() {
-  return Promise.all(
-    Object.entries(labels).map(async ([id, label]) => {
-      const status = { id, label, loggedIn: false };
-      try {
-        const env = await cliEnvironment(id);
-        // Logged-out Claude can still provide a valid JSON result with exit code 1.
-        const { stdout } = await execute(
-          "claude",
-          ["auth", "status", "--json"],
-          {
-            cwd: env.TMPDIR,
-            env,
-            timeout: 10000,
-            maxBuffer: 65536,
-          }
-        ).catch(error => {
+const probes = {
+  claude: ["auth", "status", "--json"],
+  codex: ["login", "status"],
+  gemini: ["login", "--status"],
+  copilot: ["auth", "status"],
+  cursor: ["status"],
+  opencode: ["auth", "list"],
+};
+function masked(value) {
+  const m =
+    typeof value === "string" && value.match(/([\w.+-]+)@([a-z0-9.-]+\.[a-z]{2,})/i);
+  return m ? m[1][0] + "•••" + m[1].slice(-1) + "@" + m[2] : undefined;
+}
+async function probe(row, cache) {
+  const { id, provider } = row;
+  const [bin] = platform(provider).command.split(" ");
+  try {
+    const env = await cliEnvironment(id, provider);
+    if (provider === "copilot") {
+      const help = await execute(bin, ["--help"], {
+        cwd: env.TMPDIR,
+        env,
+        timeout: 8000,
+        maxBuffer: 131072,
+      });
+      if (!/\bauth\s+status\b/i.test(help.stdout))
+        return { ...row, loggedIn: null, error: "请在 Copilot 内确认" };
+    }
+    const key = bin + ":" + id;
+    if (!cache.has(key))
+      cache.set(
+        key,
+        execute(bin, probes[provider] ?? probes.opencode, {
+          cwd: env.TMPDIR,
+          env,
+          timeout: 10000,
+          maxBuffer: 65536,
+        }).catch((error) => {
           if (error.code === 1 && !error.killed) return error;
           throw error;
-        });
-        const { loggedIn } = JSON.parse(stdout);
-        if (typeof loggedIn !== "boolean") throw new Error();
-        return { ...status, loggedIn };
-      } catch (error) {
-        return {
-          ...status,
-          error:
-            error.code === "ENOENT" ? "未找到 Claude CLI" : "无法查询登录状态",
-        };
+        }),
+      );
+    const r = await cache.get(key);
+    const out = (r.stdout + "\n" + r.stderr).replace(/\x1b\[[0-9;]*m/g, "");
+    let loggedIn, identity;
+    if (provider === "claude") {
+      const data = JSON.parse(r.stdout);
+      loggedIn = data.loggedIn;
+      identity = masked(data.email);
+    } else if (bin === "opencode") {
+      const display = {
+        deepseek: /\bdeepseek\b/i,
+        xai: /\bx[ .-]?ai\b|\bgrok\b/i,
+        mistral: /\bmistral\b/i,
+        moonshotai: /\bmoonshot(?:ai)?\b|\bkimi\b/i,
+      };
+      if (display[provider] && display[provider].test(out) && !r.code)
+        return { ...row, loggedIn: true };
+
+      const count = out.match(/\b(\d+)\s+(?:credentials?|accounts?)\b/i);
+      if (count) {
+        loggedIn = provider === "opencode" && Number(count[1]) > 0;
+        identity = count[1] + " 项凭据";
       }
-    })
+    } else if (
+      /not (?:signed|logged) in|not authenticated|please (?:log|sign) in|no active (?:account|session)/i.test(
+        out,
+      )
+    )
+      loggedIn = false;
+    else if (
+      !r.code &&
+      (["codex", "gemini"].includes(provider) ||
+        /logged in|signed in|authenticated as/i.test(out))
+    ) {
+      loggedIn = true;
+      identity =
+        masked(out) ||
+        (/using ChatGPT/i.test(out)
+          ? "ChatGPT"
+          : /using (?:an )?api key/i.test(out)
+            ? "API Key"
+            : undefined);
+    }
+    if (typeof loggedIn !== "boolean") throw Error();
+    return { ...row, loggedIn, ...(loggedIn && identity ? { identity } : {}) };
+  } catch (error) {
+    return {
+      ...row,
+      loggedIn: null,
+      error: error.code === "ENOENT" ? "未安装 " + bin : "无法查询登录状态",
+    };
+  }
+}
+export async function accountStatus() {
+  const rows = listAccounts(),
+    results = [],
+    cache = new Map();
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (next < rows.length) {
+        const i = next++;
+        results[i] = await probe(rows[i], cache);
+      }
+    }),
   );
+  return results;
 }
 
-// No interpolation into AppleScript. Terminal receives only the fixed command
-// and individually shell-quoted values from the CLI environment allowlist.
+// Pass argv as data, never interpolate account labels or paths into AppleScript.
 const loginScript = `on run argv
   set cmd to "cd / && /usr/bin/env -i TERM=xterm-256color"
   repeat with arg in argv
@@ -84,27 +244,37 @@ const loginScript = `on run argv
   end repeat
   tell application "Terminal"
     activate
-    do script (cmd & " claude auth login")
+    do script cmd
   end tell
 end run`;
-
-export async function loginAccount(id) {
-  if (typeof id !== "string" || !Object.hasOwn(labels, id))
-    throw new Error("无效的 Claude 账号");
-  if (process.platform !== "darwin") throw new Error("请在 macOS 上启动登录");
+export async function loginAccount(id, provider = "claude") {
+  assertAccount(id, provider);
+  if (process.platform !== "darwin") throw Error("请在 macOS 上启动登录");
+  const env = await cliEnvironment(id, provider);
   try {
-    const env = await cliEnvironment(id);
     await execute(
       "/usr/bin/osascript",
       [
         "-e",
         loginScript,
-        ...Object.entries(env).map(([key, value]) => key + "=" + value),
+        ...Object.entries({
+          HOME: homedir(),
+          PATH: env.PATH,
+          LANG: env.LANG,
+          AGENT_DESK_HOME: resolve(agentDeskHome()),
+          TMPDIR: env.TMPDIR,
+          ...(env.USER ? { USER: env.USER } : {}),
+        }).map(([k, v]) => k + "=" + v),
+        process.execPath,
+        "--disable-warning=ExperimentalWarning",
+        fileURLToPath(new URL("./login.mjs", import.meta.url)),
+        provider,
+        id,
       ],
-      { timeout: 30000 }
+      { timeout: 30000 },
     );
     return { started: true };
   } catch {
-    throw new Error("无法启动 Claude 登录，请检查终端自动化权限和账号目录");
+    throw Error("无法启动登录，请检查终端自动化权限");
   }
 }

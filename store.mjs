@@ -7,7 +7,13 @@ import {
   boundProject,
   binding,
 } from "./bridge.mjs";
-import { accountStatus, loginAccount } from "./accounts.mjs";
+import {
+  accountStatus,
+  addAccount,
+  assertAccount,
+  listAccounts,
+  loginAccount,
+} from "./accounts.mjs";
 import { validate, policyFor } from "./policy.mjs";
 import { kick as startWorker } from "./worker.mjs";
 import { initQueue, attachRequirements, enqueue, kickFailed } from "./queue.mjs";
@@ -21,7 +27,7 @@ import {
   kickChat,
   finishChat,
 } from "./chat.mjs";
-import { resolveRoute, routingKey } from "./catalog.mjs";
+import { catalog, resolveRoute, routingKey } from "./catalog.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -472,10 +478,13 @@ function execute(db, action, payload, dispatch) {
         provider: field(a.provider, 128),
         description: field(a.description, 8000, false),
       };
-      if (a.provider === "Anthropic" && a.account === "secondary")
-        agent.account = "secondary";
-      if (a.account && !["secondary", "default"].includes(a.account))
-        throw new Error("账号无效");
+      if (a.account !== undefined && a.account !== "default") {
+        // A saved display-only role may have a custom model label.
+        // Dispatch still requires resolveRoute and explicit approval below.
+        const provider = catalog.find((m) => m.provider === agent.provider)?.cli;
+        assertAccount(a.account, provider);
+        agent.account = a.account;
+      }
       const index = agents.findIndex((item) => item.id === agent.id);
       if (!payload.syncDispatch && agents[index]?.dispatchVersion === 1) {
         if (routingKey(agent) !== routingKey(agents[index]))
@@ -600,7 +609,11 @@ function execute(db, action, payload, dispatch) {
 
 export async function apply(action, payload = {}, { kick, chat } = {}) {
   if (action === "accountStatus") return accountStatus();
-  if (action === "loginAccount") return loginAccount(payload.account);
+  if (action === "listAccounts") return listAccounts();
+  if (action === "addAccount")
+    return addAccount({ provider: payload.provider, label: payload.label });
+  if (action === "loginAccount")
+    return loginAccount(payload.account, payload.provider);
   if (action === "pending") {
     field(payload.projectId, 20);
     let reader;

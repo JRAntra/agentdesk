@@ -132,7 +132,7 @@ export function authorize(db, project, id, implement, routes, retry) {
   }
   const accounts = Object.fromEntries(
     Object.entries(routes)
-      .filter(([, r]) => r.provider === "claude")
+      .filter(([, r]) => r.provider && !r.error)
       .map(([role, r]) => [role, r.account ?? "default"])
   );
   db.prepare(

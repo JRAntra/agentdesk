@@ -1,13 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  rm,
-  symlink,
-  realpath,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, symlink, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,7 +9,7 @@ import { projectId } from "./events.mjs";
 import { delegate } from "./dispatch.mjs";
 import { readRoute } from "./routes.mjs";
 
-test("Claude profiles stay isolated across status and simultaneous dispatch", async t => {
+test("Claude profiles stay isolated across status and simultaneous dispatch", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "desk profiles-")));
   const env = { ...process.env };
   t.after(async () => {
@@ -36,6 +29,8 @@ test("Claude profiles stay isolated across status and simultaneous dispatch", as
   process.env.ANTHROPIC_API_KEY = "forbidden";
   const bin = join(root, ".local/bin");
   await mkdir(bin, { recursive: true });
+  for (const name of ["codex", "agy", "copilot", "opencode", "cursor-agent"])
+    await writeFile(join(bin, name), "#!/bin/sh\nexit 2\n", { mode: 0o700 });
   const cli = join(bin, "claude");
   await writeFile(
     cli,
@@ -57,12 +52,21 @@ else
   echo '{"result":"'$id'","modelUsage":{"claude-opus-5-5":{}}}'
 fi
 `,
-    { mode: 0o700 }
+    { mode: 0o700 },
   );
-  assert.deepEqual(await accountStatus(), [
-    { id: "default", loggedIn: true, label: "默认账号" },
-    { id: "secondary", loggedIn: false, label: "第二账号" },
-  ]);
+  assert.deepEqual(
+    (await accountStatus()).filter((a) => a.provider === "claude"),
+    [
+      {
+        provider: "claude",
+        identity: "s•••t@example.com",
+        id: "default",
+        loggedIn: true,
+        label: "默认账号",
+      },
+      { provider: "claude", id: "secondary", loggedIn: false, label: "第二账号" },
+    ],
+  );
   await assert.rejects(loginAccount("secondary; anything"), /无效/);
   await assert.rejects(loginAccount(undefined), /无效/);
   const db = new DatabaseSync(join(root, "desk.sqlite"));
@@ -80,7 +84,7 @@ fi
       { ...member, id: "a" },
       { ...member, id: "b", account: "secondary" },
       { ...member, id: "c", account: "../" },
-    ])
+    ]),
   );
   db.close();
   assert.equal(readRoute(root, "a").account, undefined);
@@ -91,21 +95,18 @@ fi
       root,
       { role, expectedProvider: "claude", expectedAccount, task: "test" },
       undefined,
-      { record() {} }
+      { record() {} },
     );
   assert.equal((await dispatch("b", "default")).error, "account_changed");
   assert.equal((await dispatch("a", "secondary")).error, "account_changed");
-  const results = await Promise.all([
-    dispatch("a"),
-    dispatch("b", "secondary"),
-  ]);
+  const results = await Promise.all([dispatch("a"), dispatch("b", "secondary")]);
   assert.deepEqual(
-    results.map(r => r.answer),
-    ["default", "secondary"]
+    results.map((r) => r.answer),
+    ["default", "secondary"],
   );
   assert.equal(process.env.CLAUDE_CONFIG_DIR, "/forbidden");
   await writeFile(cli, "#!/bin/sh\necho secret@example.com >&2\nexit 2\n");
-  for (const result of await accountStatus())
+  for (const result of (await accountStatus()).filter((a) => a.provider === "claude"))
     assert.equal(result.error, "无法查询登录状态");
   await rm(join(root, "claude-secondary"), { recursive: true });
   await symlink(root, join(root, "claude-secondary"));

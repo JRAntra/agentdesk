@@ -1552,3 +1552,81 @@ form label.permission {
   color: #e3e7ff;
   opacity: 0.85;
 }
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 355px), 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.platform {
+  padding: 16px 18px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.platform h3 {
+  font-size: 15px;
+}
+.platform .btn {
+  height: 31px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.platform .flex > .btn:has(svg) {
+  color: var(--accent);
+}
+.platform-meta,
+.profile-add,
+.profile-status {
+  display: flex;
+  gap: 5px 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.platform-meta {
+  margin: 8px 0 12px;
+  font-size: 12px;
+  color: #52617e;
+}
+.platform-meta code {
+  background: var(--soft);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.platform-meta summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.platform-meta details[open] {
+  width: 100%;
+}
+.platform-meta ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  list-style: none;
+  padding: 0;
+  gap: 5px;
+  margin: 7px 0 0;
+}
+.profile-status {
+  font-size: 13px;
+}
+.profile-status span {
+  flex: none;
+  font-size: 12px;
+  max-width: 100%;
+}
+.profile-add {
+  flex-direction: row;
+  padding: 8px 0;
+  font-size: 13px;
+}
+.profile-add input {
+  padding: 6px 8px;
+  flex: 1;
+}
+.platform [role="status"] {
+  margin: 0 0 8px;
+  padding: 9px;
+  font-size: 12px;
+}
