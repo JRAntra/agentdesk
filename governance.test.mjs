@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { reserveBudget, settleUsage, readFlow, getFlow } from "./governance.mjs";
+import { reserveBudget, settleUsage, readFlow, getFlow, estimateTokens } from "./governance.mjs";
 const exec = promisify(execFile);
 const root = realpathSync(mkdtempSync(join(tmpdir(), "desk3-meter-")));
 process.env.AGENT_DESK_SAMPLE_ROOT = root;
@@ -117,4 +117,18 @@ test("MCP reads the committed project during a concurrent web write",async()=>{
  assert.equal(data.project.id,projectId);
  assert.equal(data.project.agents.length,10);
  } finally{db.exec("ROLLBACK")}
+});
+test("one oversized request names its size and does not exhaust the requirement", async () => {
+  await configure({});
+  assert.equal(estimateTokens("a".repeat(35)), 10);
+  assert.equal(estimateTokens("任务看板"), 4);
+  const j = await start();
+  assert.throws(
+    () => reserveBudget(root, j, j.id, "fullstack", route, "x".repeat(300000)),
+    /单次请求约 [\d,]+ Token，超过单次请求上限 60,000 Token/,
+  );
+  assert.equal(getFlow(j).data().exhausted, undefined);
+  settleUsage(reserveBudget(root, j, j.id, "tl", route, "small"), 100);
+  queue.finish(j, "failed", "请缩小上下文");
+  assert.equal(readFlow(db, projectId, j.id).phase, "NEEDS_HUMAN_REVIEW");
 });

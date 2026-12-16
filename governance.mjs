@@ -25,7 +25,7 @@ export const defaults = Object.freeze({
   maxUSD: 0,
   usdPerMillion: 0,
 });
-const sizes = {
+export const sizes = {
   bug: 20000,
   ui: 60000,
   api: 80000,
@@ -35,6 +35,27 @@ const sizes = {
   refactor: 100000,
 };
 const iso = () => new Date().toISOString();
+const fmt = (n) => Math.round(n).toLocaleString("en-US");
+// Roughly one token per CJK or other non-ASCII character, and one per 3.5 ASCII
+// characters. Code and JSON tokenize at 3 to 4 characters, so this stays on the safe side
+// without doubling the size of English source the way bytes / 2 did.
+export function estimateTokens(text) {
+  const s = String(text ?? "");
+  let other = 0;
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) other++;
+  return Math.ceil((s.length - other) / 3.5 + other);
+}
+// Output held back for each call on top of the prompt.
+const reserves = {
+  fullstack: 8000,
+  refactor: 8000,
+  architect: 4000,
+  arbitrator: 1500,
+  summarizer: 800,
+  review: 2000,
+  tester: 2000,
+};
+export const outputReserve = (role) => reserves[role] ?? 4000;
 const stop = (publicReason) => {
   throw Object.assign(Error(publicReason), { publicReason });
 };
@@ -303,25 +324,30 @@ export function reserveBudget(path, job, feature, role, route, prompt) {
       c.projectTokens ? total / c.projectTokens : 0,
       c.maxUSD ? usd / c.maxUSD : 0,
     );
-    const cap =
-      Object.entries({
-        fullstack: 8000,
-        refactor: 8000,
-        architect: 4000,
-        arbitrator: 1500,
-        summarizer: 800,
-        review: 2000,
-        tester: 2000,
-      }).find(([k]) => k === role)?.[1] || 4000;
-    const amount = Math.ceil(Buffer.byteLength(prompt) / 2) + cap;
+    const amount = estimateTokens(prompt) + outputReserve(role);
     const cost = c.usdPerMillion ? (amount * c.usdPerMillion) / 1e6 : null;
+    // One oversized request is a context problem, not spent budget. It must not
+    // mark the requirement as exhausted, or the board reports 预算耗尽 at 16% use.
+    if (amount > c.requestTokens)
+      return {
+        deny:
+          "单次请求约 " +
+          fmt(amount) +
+          " Token，超过单次请求上限 " +
+          fmt(c.requestTokens) +
+          " Token。请减少上下文文件或拆分需求，或在「执行治理」调高单次请求上限",
+      };
     const deny =
       calls >= c.maxCalls
         ? "模型调用次数耗尽"
-        : amount > c.requestTokens
-          ? "请求超限，请缩小上下文"
-          : spent + amount > c.featureTokens * 0.95
-            ? "需求预算不足，预留 5% 用于收尾"
+        : spent + amount > c.featureTokens * 0.95
+          ? "需求预算不足：本次约 " +
+            fmt(amount) +
+            " Token，已用 " +
+            fmt(spent) +
+            " / 上限 " +
+            fmt(c.featureTokens) +
+            " Token（预留 5% 用于收尾）"
             : c.projectTokens && total + amount > c.projectTokens * 0.95
               ? "项目预算不足"
               : agent + amount > c.agentTokens

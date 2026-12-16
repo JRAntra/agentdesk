@@ -2008,7 +2008,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
               </button>
             ))}
           </div>
-          {requesting?<SizePicker value={size} onChange={e=>setSize(e.target.value)}/>:<small>Enter 发送 · Shift + Enter 换行</small>}
+          {requesting?<SizePicker base={p.governance?.localConfig?.featureTokens} value={size} onChange={e=>setSize(e.target.value)}/>:<small>Enter 发送 · Shift + Enter 换行</small>}
         </div>
         {requesting && (
           <input
@@ -2624,7 +2624,7 @@ function App() {
                   placeholder="例如，为项目日报增加按成员筛选"
                 />
               </label>
-              <label>任务规模<SizePicker/></label>
+              <label>任务规模<SizePicker base={p.governance?.localConfig?.featureTokens}/></label>
               <label>
                 需求说明（可选）
                 <textarea

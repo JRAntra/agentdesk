@@ -21,6 +21,8 @@ import {
   runsDir,
   ChangeRejected,
   testLog,
+  excerptFile,
+  focusTerms,
 } from "./executor.mjs";
 import { existsSync, readdirSync } from "node:fs";
 
@@ -649,4 +651,91 @@ test("failed GitHub delivery never claims a PR and keeps the exact commit for in
   assert.ok(data.sha);
   assert.equal(data.delivery, "");
   assert.ok(existsSync(data.workspace));
+});
+
+test("excerpts keep verbatim lines and mark every gap", () => {
+  const lines = Array.from({ length: 400 }, (_, i) => "line " + i);
+  lines[200] = "export function removeTask(id) {";
+  const text = lines.join("\n");
+  const part = excerptFile(text, ["removeTask"], 2000);
+  assert.ok(part.length <= 2000);
+  assert.match(part, /^line 0\n/);
+  assert.ok(part.includes("line 199\nexport function removeTask(id) {\nline 201"));
+  assert.match(part, /⋯ 省略第 \d+–\d+ 行 ⋯/);
+  for (const l of part.split("\n")) assert.ok(l.startsWith("⋯") || lines.includes(l));
+  assert.deepEqual(focusTerms("在任务看板删除 deleteTask 的 this 任务看板"), ["deleteTask", "在任务看板删除", "任务看板"]);
+});
+
+test("a file shown as an excerpt can only be edited, never rewritten whole", async (t) => {
+  const { repo } = fixture(t);
+  await assert.rejects(
+    writeChanges(repo, ["src"], [path], [{ path, content: "all new" }], new Set(), new Set([path])),
+    (e) => e instanceof ChangeRejected && /片段/.test(e.message),
+  );
+});
+
+function commitFile(repo, file, content) {
+  writeFileSync(join(repo, file), content);
+  const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  for (const args of [["add", file], ["commit", "-qm", "add " + file]])
+    execFileSync(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@localhost", ...args],
+      { cwd: repo, env },
+    );
+}
+const bigFile = "src/big.js";
+const bigText = [
+  ...Array.from({ length: 1600 }, (_, i) => "// 任务看板填充说明文字第 " + i + " 行 const a = 1;"),
+  "export function target() {",
+  "  return 1;",
+  "}",
+  ...Array.from({ length: 1600 }, (_, i) => "// 末尾填充说明文字第 " + i + " 行 const b = 2;"),
+].join("\n");
+
+test("large files go to the developer as excerpts and exact edits still apply", async (t) => {
+  const { opts, flow } = governed(t);
+  commitFile(opts.job.path, bigFile, bigText);
+  const steps = [];
+  opts.progress = (text) => steps.push(text);
+  let seen;
+  opts.ask = async (id, role, title, prompt, data) => {
+    if (role === "tl")
+      return JSON.stringify(
+        data.patch
+          ? { approved: true, summary: "ok" }
+          : { brief: "make target return 2", acceptance: ["returns 2"], files: [bigFile], focus: ["target"] },
+      );
+    if (role === "fullstack") {
+      seen ??= { ...data.context.find((f) => f.path === bigFile) };
+      return JSON.stringify({ edits: [{ path: bigFile, old: "  return 1;", new: "  return 2;" }] });
+    }
+    return JSON.stringify({ pass: true, evidence: "confirmed" });
+  };
+  await executeJob(opts, { test: async () => true });
+  assert.equal(seen.excerpt, true);
+  assert.ok(seen.content.length <= 40000 && seen.content.length < bigText.length / 2);
+  assert.ok(seen.content.includes("export function target() {\n  return 1;"));
+  assert.ok(steps.some((s) => /预计每轮开发与核验约 [\d,]+ Token/.test(s) && s.includes(bigFile)));
+  const data = flow.data();
+  assert.equal(data.delivery, "已验证");
+  assert.ok(readFileSync(join(data.workspace, bigFile), "utf8").includes("  return 2;"));
+});
+
+test("a budget too small for one round stops before the developer is called", async (t) => {
+  const { opts, roles } = governed(t);
+  commitFile(opts.job.path, bigFile, bigText);
+  const db = new DatabaseSync(join(process.env.AGENT_DESK_HOME, "desk.sqlite"));
+  const row = db.prepare("SELECT json FROM flows3 WHERE id=?").get(opts.job.id);
+  const f = JSON.parse(row.json);
+  f.config.featureTokens = 12000;
+  db.prepare("UPDATE flows3 SET json=? WHERE id=?").run(JSON.stringify(f), opts.job.id);
+  db.close();
+  const ask = opts.ask;
+  opts.ask = async (id, role, title, prompt, data) =>
+    role === "tl" && !data.patch
+      ? JSON.stringify({ brief: "make target return 2", acceptance: ["returns 2"], files: [bigFile], focus: ["target"] })
+      : ask(id, role, title, prompt, data);
+  await assert.rejects(executeJob(opts, { test: async () => true }), /建议预算至少 [\d,]+ Token/);
+  assert.deepEqual(roles, []);
 });

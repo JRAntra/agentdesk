@@ -71,12 +71,25 @@ const sizes = {
   refactor: "等价重构",
 };
 
-export function SizePicker(props) {
+// Share of the project's 需求预算 for each size, as in governance.mjs.
+const sizeShare = {
+  bug: 0.2,
+  ui: 0.6,
+  api: 0.8,
+  feature: 1,
+  complex: 2,
+  design: 0.6,
+  refactor: 1,
+};
+const wan = (n) => (n >= 10000 ? +(n / 10000).toFixed(1) + " 万" : fmt(n));
+
+export function SizePicker({ base, ...props }) {
   return (
     <select aria-label="任务规模" name="size" {...props}>
       {Object.entries(sizes).map(([id, name]) => (
         <option key={id} value={id}>
           {name}
+          {base > 0 ? " · " + wan(Math.floor(base * sizeShare[id])) + " Token" : ""}
         </option>
       ))}
     </select>
@@ -162,12 +175,13 @@ export function FlowDetail({ flow: f }) {
     <div className="gov-detail">
       <b className={needs(f) ? "gov-alert" : ""}>{labelOf(f)}</b>
       <p>
-        {!f.shared && (
-          <>
-            {fmt(f.calls)} 次调用　{fmt(f.tokens)} Token　
-          </>
-        )}
-        {fmt(f.repairs)} 轮修复
+        {[
+          !f.shared && fmt(f.calls) + " 次调用",
+          !f.shared && fmt(f.tokens) + " Token",
+          fmt(f.repairs) + " 轮修复",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
       </p>
       {f.config?.featureTokens > 0 && (
         <div className="gov-meter">
@@ -175,7 +189,9 @@ export function FlowDetail({ flow: f }) {
           <small>
             {sizes[f.size] || "一般功能"}预算已用{" "}
             {Math.round((100 * (f.tokens || 0)) / f.config.featureTokens)}% · 上限{" "}
-            {fmt(f.config.featureTokens)} Token · {fmt(f.config.maxCalls)} 次调用
+            {fmt(f.config.featureTokens)} Token
+            {f.config.requestTokens ? " · 单次请求 ≤ " + fmt(f.config.requestTokens) : ""} ·{" "}
+            {fmt(f.config.maxCalls)} 次调用
           </small>
         </div>
       )}

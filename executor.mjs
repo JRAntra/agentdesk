@@ -14,7 +14,13 @@ import {
 } from "node:fs/promises";
 import { agentDeskHome, sensitive } from "./events.mjs";
 import { check, within } from "./policy.mjs";
-import { getFlow } from "./governance.mjs";
+import {
+  getFlow,
+  estimateTokens,
+  outputReserve,
+  defaults as governanceDefaults,
+  sizes as sizeBudgets,
+} from "./governance.mjs";
 import { triage, digest, addGate, validateCompletion } from "./quality.mjs";
 import { deliver } from "./delivery.mjs";
 
@@ -173,6 +179,65 @@ function json(text) {
 export const contextLimit = 300000;
 export const patchLimit = 150000;
 
+// Files above this size are shown as excerpts when the whole set would not fit one request.
+export const excerptFrom = 12000;
+const marker = (from, to) => "⋯ 省略第 " + from + "–" + to + " 行 ⋯";
+const common = new Set(
+  "this that with from into should must only when then than have will each also more none true false null return const function async await export import default class props value state data type item list text json file path".split(
+    " ",
+  ),
+);
+
+// Identifiers and short phrases that locate the relevant parts of large files.
+export function focusTerms(...texts) {
+  const terms = new Set();
+  for (const text of texts) {
+    if (typeof text !== "string") continue;
+    for (const word of text.match(/[A-Za-z_$][\w$]{3,40}/g) ?? [])
+      if (!common.has(word.toLowerCase())) terms.add(word);
+    // Short phrases are kept whole; long sentences are cut into four-character pieces.
+    for (const run of text.match(/[\u4e00-\u9fff]{2,}/g) ?? [])
+      if (run.length <= 8) terms.add(run);
+      else for (let i = 0; i + 4 <= run.length; i += 4) terms.add(run.slice(i, i + 4));
+  }
+  return [...terms].slice(0, 40);
+}
+
+// Verbatim lines around each match, so edits can still copy their old text exactly.
+// Gaps are replaced by one marker line. The opening lines (imports) are always kept.
+export function excerptFile(text, terms, limit) {
+  const lines = text.split("\n");
+  const wanted = terms.map((t) => String(t).toLowerCase()).filter((t) => t.length >= 2);
+  const hits = [];
+  lines.forEach((line, i) => {
+    const lower = line.toLowerCase();
+    if (wanted.some((t) => lower.includes(t))) hits.push(i);
+  });
+  let out = "";
+  for (const width of [40, 24, 12, 6, 2, 0]) {
+    const keep = new Uint8Array(lines.length);
+    for (let i = 0; i < Math.min(lines.length, 15); i++) keep[i] = 1;
+    for (const i of hits)
+      for (let j = Math.max(0, i - width); j <= Math.min(lines.length - 1, i + width); j++)
+        keep[j] = 1;
+    const parts = [];
+    let gap = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (keep[i]) {
+        if (gap >= 0) parts.push(marker(gap + 1, i));
+        gap = -1;
+        parts.push(lines[i]);
+      } else if (gap < 0) gap = i;
+    }
+    if (gap >= 0) parts.push(marker(gap + 1, lines.length));
+    out = parts.join("\n");
+    if (out.length <= limit) return out;
+  }
+  // Too many matches even with no surrounding lines: keep the first ones that fit.
+  const end = out.lastIndexOf("\n", limit - 40);
+  return out.slice(0, Math.max(0, end)) + "\n⋯ 其余匹配已省略 ⋯";
+}
+
 // A change the model can fix from the message, as opposed to a policy or system failure.
 export class ChangeRejected extends Error {}
 
@@ -198,7 +263,7 @@ async function kind(cwd, file) {
 
 // Applies {path, old, new} edits and {path, content} files. Everything is checked before
 // anything is written, and every problem is reported by file so the model can correct it.
-export async function writeChanges(cwd, paths, files, proposed, created) {
+export async function writeChanges(cwd, paths, files, proposed, created, partial = new Set()) {
   check(
     Array.isArray(proposed) && proposed.length > 0 && proposed.length <= 80,
     "没有可用变更或变更条目过多（最多 80 条）",
@@ -239,6 +304,10 @@ export async function writeChanges(cwd, paths, files, proposed, created) {
         continue;
       }
       whole.add(file.toLowerCase());
+      if (state === "file" && partial.has(file)) {
+        say(file, "上下文中只提供了片段，不能整体重写，请用 old/new 精确替换");
+        continue;
+      }
       if (state === "file" && current.length > 20000) {
         say(file, "文件较大，不能整体重写，请用 old/new 精确替换");
         continue;
@@ -260,7 +329,8 @@ export async function writeChanges(cwd, paths, files, proposed, created) {
         file,
         n
           ? "old 原文出现了 " + n + " 次，请包含更多上下文使其唯一"
-          : "找不到 old 原文，请按上下文中的当前内容逐字复制（含缩进和换行）",
+          : "找不到 old 原文，请按上下文中的当前内容逐字复制（含缩进和换行）" +
+              (partial.has(file) ? "，old 不能跨越「⋯ 省略 ⋯」行" : ""),
       );
       continue;
     }
@@ -467,6 +537,50 @@ async function runJob(
   if (locked) check(base === locked.base, "基线已变化，不能复用旧验收标准");
   const context = [];
   const size = () => context.reduce((n, f) => n + f.path.length + f.content.length, 0);
+  // Every call must fit one request. Large files fall back to excerpts around the
+  // terms of the requirement instead of failing with 请求超限 after the call is built.
+  const requestLimit = flow?.config.requestTokens ?? governanceDefaults.requestTokens;
+  const full = new Map(),
+    anchors = new Map();
+  let focus = focusTerms(job.title, job.description);
+  const partial = () => new Set(context.filter((f) => f.excerpt).map((f) => f.path));
+  const estimate = (data, role) =>
+    estimateTokens(JSON.stringify(data)) + 1500 + outputReserve(role);
+  let developTarget = Math.floor(requestLimit * 0.9);
+  function fit(build, role, target = Math.floor(requestLimit * 0.9)) {
+    for (const f of context)
+      if (full.has(f.path)) {
+        f.content = full.get(f.path);
+        delete f.excerpt;
+      }
+    const large = context
+      .filter((f) => f.content.length > excerptFrom)
+      .sort((a, b) => b.content.length - a.content.length);
+    for (const f of large) full.set(f.path, f.content);
+    for (let limit = 40000; limit >= 1500 && estimate(build(), role) > target; limit = Math.floor(limit * 0.6))
+      for (const f of large) {
+        const text = full.get(f.path);
+        if (text.length <= limit) continue;
+        f.content = excerptFile(text, [...focus, ...(anchors.get(f.path) ?? [])], limit);
+        f.excerpt = true;
+      }
+    const tokens = estimate(build(), role);
+    check(
+      tokens <= requestLimit,
+      "上下文缩减后单次请求仍约 " +
+        tokens.toLocaleString("en-US") +
+        " Token，超过单次请求上限 " +
+        requestLimit.toLocaleString("en-US") +
+        " Token。较大的文件：" +
+        [...context]
+          .sort((a, b) => b.content.length - a.content.length)
+          .slice(0, 4)
+          .map((f) => f.path + "（" + Math.round(f.content.length / 1000) + " 千字符）")
+          .join("、") +
+        "。请拆分需求、减少上下文文件，或在「执行治理」调高单次请求上限",
+    );
+    return tokens;
+  }
   // Returns why a file cannot be read into the context, or nothing once it is added.
   async function read(path) {
     if (!within(path, paths)) return "不在授权范围内";
@@ -509,6 +623,7 @@ async function runJob(
     const { designs = 0 } = flow.data();
     check(designs < flow.config.maxDesigns, "技术定案次数已耗尽");
   }
+  if (!locked) fit(() => ({ request, context, paths, tree }), "tl");
   const plan =
     locked ??
     json(
@@ -516,9 +631,9 @@ async function runJob(
         job.id,
         "tl",
         job.title,
-        '你兼任需求分析，明确验收条件。若涉及重大产品选择只返回 {"question":"一个问题及建议"}，否则只返回 {"brief":"定案、约束与可测试的验收条件","acceptance":["每项可验证标准"],"dependencies":["依赖和限制"],"architecture":false,"files":["实现需要阅读或修改的已有文件"]}。context 是已提供的文件全文，tree 是授权范围内全部已提交文件及字节数。files 从 tree 中原样选取实现所需的文件（最多 30 个，合计不超过 ' +
+        '你兼任需求分析，明确验收条件。若涉及重大产品选择只返回 {"question":"一个问题及建议"}，否则只返回 {"brief":"定案、约束与可测试的验收条件","acceptance":["每项可验证标准"],"dependencies":["依赖和限制"],"architecture":false,"files":["实现需要阅读或修改的已有文件"],"focus":["实现要改动或调用的函数名、组件名、接口名、样式类名和界面文案，最多 12 个"]}。context 是已提供的文件内容，excerpt 为 true 的只是相关片段；tree 是授权范围内全部已提交文件及字节数。files 从 tree 中原样选取实现所需的文件（最多 30 个，合计不超过 ' +
           contextLimit +
-          " 字符），执行层只能修改 context 和 files 中的文件，新文件只能建在 paths 范围内。不要向执行层征求方案。",
+          " 字符），执行层只能修改 context 和 files 中的文件，新文件只能建在 paths 范围内。大文件只会按 focus 发送相关片段，focus 要具体到代码中实际出现的名称。不要向执行层征求方案。",
         { request, context, paths, tree },
       ),
     );
@@ -531,6 +646,15 @@ async function runJob(
     "未取得有效技术定案",
   );
   if (flow && !locked) flow.update({ designs: (flow.data().designs ?? 0) + 1 });
+  focus = [
+    ...new Set([
+      ...(Array.isArray(plan.focus)
+        ? plan.focus.filter((t) => typeof t === "string" && t.trim().length >= 2).slice(0, 12)
+        : []),
+      ...focusTerms(plan.brief),
+      ...focus,
+    ]),
+  ].slice(0, 48);
   const skipped = [];
   for (const path of (Array.isArray(plan.files) ? plan.files : []).slice(0, 30)) {
     if (typeof path !== "string" || context.some((f) => f.path === path)) continue;
@@ -579,6 +703,78 @@ async function runJob(
     "review",
     "tl",
   ];
+  // Estimate before calling: one development round plus verification must fit the
+  // remaining requirement budget, or the run stops here without spending more.
+  const developerData = () => ({
+    brief: plan.brief,
+    requirement: locked ?? { acceptance: plan.acceptance, dependencies: plan.dependencies },
+    paths,
+    context,
+    skipped,
+    previous: "x".repeat(12000),
+    feedback: "x".repeat(4000),
+  });
+  const verify = (role) =>
+    estimate({ brief: plan.brief, acceptance: plan.acceptance, patch: "x".repeat(16000) }, role);
+  const checks = verify("review") + verify("tl") + (level >= 3 ? verify("tester") : 0);
+  const { tokens = 0 } = flow?.data() ?? {};
+  const limit = flow?.config.featureTokens ?? Infinity;
+  const left = Math.max(0, Math.floor(limit * 0.95 - tokens));
+  // Excerpt harder when the budget is small: aim for two rounds, accept one.
+  if (flow) {
+    const share = (rounds) =>
+      Math.min(
+        Math.floor((left - rounds * checks) / rounds),
+        Math.floor((flow.config.agentTokens * 0.95) / rounds),
+      );
+    developTarget = Math.min(developTarget, Math.max(share(2), Math.min(share(1), 20000)));
+  }
+  const developCall = fit(developerData, "fullstack", developTarget);
+  if (flow) {
+    const round = developCall + checks;
+    const agentRounds = Math.floor((flow.config.agentTokens * 0.95) / developCall);
+    const rounds = Math.min(Math.floor(left / round), agentRounds);
+    const n = (x) => x.toLocaleString("en-US");
+    const shown = context.filter((f) => f.excerpt).map((f) => f.path);
+    progress(
+      "预计每轮开发与核验约 " +
+        n(round) +
+        " Token，需求剩余 " +
+        n(left) +
+        " Token，约可完成 " +
+        rounds +
+        " 轮" +
+        (shown.length ? " · 只发送相关片段：" + shown.join("、") : ""),
+    );
+    if (rounds < 1) {
+      const recommend = tokens + round * 3;
+      const base = (limit * 100000) / (sizeBudgets[flow.data().size] ?? 100000);
+      const names = { feature: "一般功能", api: "API 功能", refactor: "等价重构", complex: "复杂功能" };
+      const fits = Object.keys(names).find((k) => (base * sizeBudgets[k]) / 100000 >= recommend);
+      check(
+        false,
+        agentRounds < 1
+          ? "每轮开发约 " +
+              n(developCall) +
+              " Token，超过单个成员上限 " +
+              n(flow.config.agentTokens) +
+              " Token。请在「执行治理」调高单个 Agent 上限，或拆分需求"
+          : "按本次上下文，一轮开发与核验约需 " +
+              n(round) +
+              " Token，需求剩余 " +
+              n(left) +
+              " Token（上限 " +
+              n(limit) +
+              "）。建议预算至少 " +
+              n(recommend) +
+              " Token：" +
+              (fits && fits !== flow.data().size
+                ? "提交时选择「" + names[fits] + "」规模，"
+                : "") +
+              "或在「执行治理」调高需求预算后重试",
+      );
+    }
+  }
   if (flow) {
     if (plan.architecture === true && !locked) {
       const aid = stage("architect", "架构约束", plan.brief);
@@ -628,6 +824,7 @@ async function runJob(
       revision: job.revision,
       requiredGates,
       budget: flow.config.featureTokens,
+      focus: focus.slice(0, 48),
       excluded: "授权范围外、既有验收测试及运行配置",
     };
     if (locked)
@@ -712,26 +909,28 @@ async function runJob(
     flow?.check();
     passed = [];
     progress(round ? "自动修复 " + round + "/" + (attempts - 1) : "全栈成员正在生成限定文件变更");
+    const developerInput = () => ({
+      brief: plan.brief,
+      requirement: spec,
+      paths,
+      context,
+      skipped,
+      previous: last?.slice(0, 12000),
+      feedback,
+      ...(flow
+        ? {
+            constraints: "禁止修改已有验收测试或配置，只修改业务实现，新增独立单测可用新文件",
+          }
+        : {}),
+    });
+    fit(developerInput, implementer, developTarget);
     const changes = parsed(
       await ask(
         developer,
         implementer,
         implementer === "refactor" ? "等价重构" : "全栈实现",
-        '只输出 JSON {"edits":[{"path":"已有文件路径","old":"要替换的原文","new":"替换后的文本"}],"files":[{"path":"新文件路径","content":"新文件全文"}]}。修改已有文件用 edits：old 必须逐字复制自 context 中该文件的当前内容（含缩进和换行），并包含足够上下文使其在文件中唯一；同一文件可有多条 edits，按顺序应用。新建文件用 files 给出全文。只能修改 context 中的文件，只能在 paths 范围内新建文件。严格按定案修改，不得操作配置、删除文件、输出命令或声称已执行。previous 是目前相对基线的累计差异，context 已是应用后的当前内容；有 feedback 时只针对它在当前内容上做增量修改。',
-        {
-          brief: plan.brief,
-          requirement: spec,
-          paths,
-          context,
-          skipped,
-          previous: last?.slice(0, 12000),
-          feedback,
-          ...(flow
-            ? {
-                constraints: "禁止修改已有验收测试或配置，只修改业务实现，新增独立单测可用新文件",
-              }
-            : {}),
-        },
+        '只输出 JSON {"edits":[{"path":"已有文件路径","old":"要替换的原文","new":"替换后的文本"}],"files":[{"path":"新文件路径","content":"新文件全文"}]}。修改已有文件用 edits：old 必须逐字复制自 context 中该文件的当前内容（含缩进和换行），并包含足够上下文使其在文件中唯一；同一文件可有多条 edits，按顺序应用。新建文件用 files 给出全文。excerpt 为 true 的文件只给出相关片段，片段之间用「⋯ 省略第 a–b 行 ⋯」分隔，old 只能取自同一片段，且不能整体重写这类文件。只能修改 context 中的文件，只能在 paths 范围内新建文件。严格按定案修改，不得操作配置、删除文件、输出命令或声称已执行。previous 是目前相对基线的累计差异，context 已是应用后的当前内容；有 feedback 时只针对它在当前内容上做增量修改。',
+        developerInput(),
       ),
     );
     guard();
@@ -773,6 +972,7 @@ async function runJob(
         context.map((f) => f.path),
         proposed,
         created,
+        partial(),
       );
     } catch (e) {
       if (!(e instanceof ChangeRejected)) throw e;
@@ -785,6 +985,12 @@ async function runJob(
       const entry = context.find((f) => f.path === path);
       if (entry) entry.content = content;
       else context.push({ path, content });
+      if (full.has(path)) full.set(path, content);
+      // Keep the edited regions in the next excerpt of this file.
+      const added = proposed
+        .filter((item) => item?.path === path && typeof item.new === "string")
+        .flatMap((item) => item.new.split("\n").map((l) => l.trim()).filter((l) => l.length >= 8).slice(0, 2));
+      if (added.length) anchors.set(path, [...(anchors.get(path) ?? []), ...added].slice(-40));
     }
     await git(cwd, signal, "add", "--", ...created);
     patch = await git(
@@ -909,7 +1115,9 @@ async function runJob(
             patch,
             test: testEvidence,
             // Changed files in full when small; the patch covers the rest.
-            changed: context.filter((f) => created.has(f.path) && f.content.length <= 30000),
+            changed: context.filter(
+              (f) => created.has(f.path) && !f.excerpt && f.content.length <= 30000,
+            ),
           },
         ),
       );
