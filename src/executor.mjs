@@ -117,7 +117,8 @@ async function kind(cwd, file) {
 }
 // Applies {path, old, new} edits and {path, content} files; all are checked before any is written.
 export async function writeChanges(cwd, paths, files, proposed, created, partial = new Set()) {
-  check(Array.isArray(proposed) && proposed.length > 0 && proposed.length <= 80, "变更为空或超过 80 条");
+  if (!Array.isArray(proposed) || !proposed.length) throw new ChangeRejected("开发成员没有给出任何代码修改（edits 和 files 都为空）");
+  if (proposed.length > 80) throw new ChangeRejected("一次给出了 " + proposed.length + " 条修改，超过 80 条上限，请合并同一文件的相邻修改或收敛范围");
   const next = new Map(), whole = new Set(), problems = [];
   const judge = async (file, item) => {
     if (!within(file, paths)) return "不在授权范围内，只能修改或新建授权路径中的文件：" + paths.join("、");
@@ -438,7 +439,9 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     const changes = parseJSON(await ask(developer, implementer, label, DEV, text, { brief: refactor ? "代码重构：行为等价" : "全栈开发：按定案实现" }));
     guard();
     if (!changes || typeof changes !== "object") return retry("上一轮回复不是有效的 JSON，请严格只输出要求的 JSON 结构，不要附加说明。");
-    const proposed = [...list(changes.edits), ...list(changes.files)];
+    const proposed = [...list(changes.edits), ...list(changes.files), ...list(changes.changes)];
+    if (!proposed.length) return retry("上一轮没有给出任何修改：edits 和 files 都为空。请按定案给出实际的代码修改，严格使用 " +
+      '{"edits":[{"path","old","new"}],"files":[{"path","content"}]} 结构，修改材料中已提供的文件。', "rules");
     let written;
     try {
       for (const { path } of proposed.filter((i) => isTestFile(i?.path)))
