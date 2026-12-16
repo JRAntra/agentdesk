@@ -7,6 +7,10 @@ import { randomUUID } from "node:crypto";
 import { cmd, digest, git, listing, parseJSON, projectId, safePath, sensitive, toolPath, within } from "./util.mjs";
 import { delegate, problem, routesFor } from "./llm.mjs";
 
+// Test suites often call git (this repository's do), so project images start from the full Node image, which has
+// git and build tools. Bump recipe when the Dockerfile changes: it is part of the image name, so an older image
+// shows up as needing a rebuild.
+const recipe = "2-git", projectBase = "node:22-bookworm";
 const baseImage = "node:22-bookworm-slim", budget = 60000, lockfiles = ["package-lock.json", "npm-shrinkwrap.json"];
 export const testImage = process.env.AGENT_DESK_TEST_IMAGE || baseImage;
 const production = /prod|(?:^|[./_-])prd(?:[./_-]|$)/i, unsafe = (u) => production.test(u) || /localhost/i.test(u);
@@ -49,7 +53,7 @@ async function gitFacts(path) {
   for (const [name, body] of Object.entries(pkg?.scripts ?? {}))
     if (/^\w[\w.:-]{0,70}$/.test(name) && typeof body === "string") f.scripts[name] = sensitive.test(body) ? "" : body.slice(0, 160);
   if (i >= 0) Object.assign(f, { lockfile: lockfiles[i], deps: [manifest.out, locks[i].out],
-    depsHash: digest(manifest.out + "\0" + lockfiles[i] + "\0" + locks[i].out).slice(0, 12) });
+    depsHash: digest(manifest.out + "\0" + lockfiles[i] + "\0" + locks[i].out + "\0" + recipe).slice(0, 12) });
   const bodies = await Promise.all(workflows.slice(0, 20).map((w) => git(path, "show", "HEAD:" + w)));
   f.workflows = bodies.flatMap((b, n) => (b.ok ? [readWorkflow(workflows[n].split("/").pop(), b.out)] : []));
   return f;
@@ -232,8 +236,7 @@ const actions = {
     if (!own || own.present || !lockfiles.includes(g.lockfile)) throw new Error("请重新检查后再构建");
     const dir = await mkdtemp(join(tmpdir(), "AgentDesk-image-")), lock = g.lockfile;
     try {
-      const file = ["FROM " + baseImage, "WORKDIR /opt/deps", "COPY package.json " + lock + " ./",
-        "RUN npm ci --ignore-scripts --no-audit --no-fund", ""].join("\n");
+      const file = ["FROM " + projectBase, "WORKDIR /opt/deps", "COPY package.json " + lock + " ./", "RUN npm ci --ignore-scripts --no-audit --no-fund", ""].join("\n");
       for (const [name, body] of [["package.json", g.deps[0]], [lock, g.deps[1]], ["Dockerfile", file]]) await writeFile(join(dir, name), body);
       await need(cmd("docker", ["build", "-q", "-t", own.name, "--label", "agentdesk.deps=" + g.depsHash, dir], { timeout: 600000 }),
         "依赖安装失败，可能需要原生编译或安装脚本，请维护者准备测试镜像（见 README）。");

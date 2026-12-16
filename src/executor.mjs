@@ -40,13 +40,14 @@ function failureLog(log) {
 }
 
 // One npm script in a throwaway container: no network, read-only root, tmpfs copy. Throws only if Docker is unusable.
+// On Linux the container runs as the owner of the private run copy (root included, still without capabilities).
 export async function testInDocker(cwd, test, signal, image = defaultImage) {
   check(/^[\w][\w.:-]{0,70}$/.test(test) && !cwd.includes(",") && /^[a-z0-9][a-z0-9._:/@-]+$/.test(image));
-  const name = "agentdesk-" + randomUUID(), user = process.platform === "linux" && process.getuid() ? process.getuid() + ":" + process.getgid() : "1000:1000";
+  const name = "agentdesk-" + randomUUID(), user = process.platform === "linux" ? process.getuid() + ":" + process.getgid() : "1000:1000";
   const script = 'set -eu; mkdir /work/repo; cd /work/repo; tar -C /source --exclude=.git -cf /work/src.tar . && tar -xf /work/src.tar || exit 125; if [ -d /opt/deps/node_modules ]; then ln -s /opt/deps/node_modules node_modules; fi; exec npm run "$1"';
   try {
     const out = await exec("docker", ["run", "--name", name, "--pull=never", "--rm", "--network=none", "--read-only", "--user=" + user,
-      "--memory=2g", "--cpus=2", "--pids-limit=256", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--tmpfs=/tmp:rw,nosuid,size=256m",
+      "--memory=2g", "--cpus=2", "--pids-limit=256", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--tmpfs=/tmp:rw,exec,nosuid,size=256m",
       "--tmpfs=/work:rw,exec,nosuid,size=1g,mode=1777", "--env", "HOME=/tmp", "--mount", "type=bind,src=" + cwd + ",dst=/source,readonly",
       "--entrypoint", "/bin/sh", image, "-c", script, "test", test], { env: env(), timeout: 180000, signal, maxBuffer: 4_000_000 });
     return { ok: true, log: testLog(out.stdout, out.stderr, 1600) };
