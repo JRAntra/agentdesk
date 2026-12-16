@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "066de435-7c2e-4b8f-ad50-75955d86487b",
+  "section": "checkpoints",
+  "updatedAt": "2026-12-16T16:04:43.217Z",
+  "data": {
+    "phase": "NEEDS_HUMAN_REVIEW",
+    "delivery": "",
+    "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+    "repairs": 0,
+    "codeVersion": ""
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "e45168a4-77cb-4352-97ac-ef20bc3af60e",
+  "kind": "subtask",
+  "parentId": "3a6d9bd3-853a-48bd-bfc3-f2128e98bbdb",
+  "title": "全栈实现",
+  "description": "",
+  "agentId": "fullstack",
+  "status": "failed",
+  "updatedAt": "2026-12-16T14:54:00.263Z",
+  "events": [
+    {
+      "at": "2026-12-16T14:54:00.247Z",
+      "agentId": "fullstack",
+      "title": "全栈实现",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T14:54:00.257Z",
+      "agentId": "fullstack",
+      "title": "全栈实现",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T14:54:00.263Z",
+      "agentId": "fullstack",
+      "title": "全栈实现",
+      "status": "failed",
+      "message": "执行未完成",
+      "source": "project"
+    }
+  ]
+}
