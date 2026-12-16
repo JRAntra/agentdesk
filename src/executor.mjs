@@ -270,9 +270,10 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const asked = flow.data().requested ?? { files: [], terms: [] };
   let focus = [...asked.terms, ...focusTerms(job.title, job.description)], shown = [], feedback, rejected, materialAsks = 0;
   const requested = new Set(asked.files);
-  // Files the developer asked for by name get six times the allowance: it cannot name code it has not seen.
+  // Files the developer asked for by name are sent whole (up to 120,000 characters): excerpts around names that occur
+  // everywhere cut function bodies to a few lines, and each new request cost a full developer call.
   const show = (f, base, terms) => {
-    const cap = requested.has(f.path) ? base * 6 : base;
+    const cap = requested.has(f.path) ? Math.max(base * 6, 120000) : base;
     return f.text.length <= cap ? { path: f.path, content: f.text }
       : { path: f.path, content: excerptFile(f.text, [...terms, ...(anchors.get(f.path) ?? [])], cap), excerpt: true };
   };
