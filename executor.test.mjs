@@ -14,7 +14,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { authorize, validate, within, safePath } from "./policy.mjs";
-import { executeJob, writeChanges, sweepRuns, runsDir, ChangeRejected } from "./executor.mjs";
+import { executeJob, writeChanges, sweepRuns, runsDir, ChangeRejected, testLog } from "./executor.mjs";
 import { existsSync, readdirSync } from "node:fs";
 
 const path = "src/demo.js";
@@ -193,7 +193,7 @@ test("isolated clone repairs failed tests before independent review and TL appro
       return JSON.stringify({ approved: true, summary: "accepted" });
     }
     if (role === "fullstack") {
-      if (tested.length) assert.match(data.feedback, /测试未通过/);
+      if (tested.length) assert.match(data.feedback, /未通过[\s\S]*AssertionError: expected fixed/);
       return JSON.stringify({
         files: [{ path, content: tested.length ? "fixed" : "broken" }],
       });
@@ -209,7 +209,7 @@ test("isolated clone repairs failed tests before independent review and TL appro
       assert.notEqual(cwd, options.repo);
       assert.equal(script, "test:unit");
       tested.push(readFileSync(join(cwd, path), "utf8"));
-      return tested.length === 2;
+      return tested.length === 2 ? { ok: true, log: "" } : { ok: false, log: "AssertionError: expected fixed" };
     },
     deliver: () => assert.fail("no remote delivery"),
   });
@@ -373,4 +373,62 @@ test("a change that keeps breaking the rules stops with the file and reason", as
     executeJob(options, { test: async () => true, deliver: () => assert.fail("no delivery") }),
     /变更多次不符合要求.*test\/app\.test\.js：不在授权范围内/s
   );
+});
+
+test("review comments, TL rejections and bad replies go back to the developer", async t => {
+  const options = fixture(t);
+  const feedback = [];
+  let reviews = 0,
+    verdicts = 0;
+  options.ask = async (id, role, title, prompt, data) => {
+    if (role === "fullstack") {
+      feedback.push(data.feedback);
+      // Round 1 sends prose, so the developer is told to send JSON.
+      if (feedback.length === 1) return "好的，我来修改。";
+      return JSON.stringify({ files: [{ path, content: "round " + feedback.length }] });
+    }
+    if (role === "review") {
+      reviews++;
+      if (reviews === 1) return "not json";
+      if (reviews === 2) return JSON.stringify({ pass: false, evidence: "缺少空值处理" });
+      return JSON.stringify({ pass: true, evidence: "ok" });
+    }
+    if (!data.patch) return JSON.stringify({ brief: "change file" });
+    verdicts++;
+    return JSON.stringify(
+      verdicts === 1 ? { approved: false, summary: "没有满足验收条件 2" } : { approved: true, summary: "accepted" }
+    );
+  };
+  const report = await executeJob(options, { test: async () => ({ ok: true, log: "" }), deliver: () => assert.fail() });
+  assert.match(report, /accepted/);
+  assert.equal(feedback[0], undefined);
+  assert.match(feedback[1], /不是有效的 JSON/);
+  assert.match(feedback[2], /独立审查未通过[\s\S]*缺少空值处理/);
+  assert.match(feedback[3], /TL 验收未通过[\s\S]*没有满足验收条件 2/);
+  assert.equal(feedback.length, 4);
+});
+
+test("a run out of rounds names the last problem", async t => {
+  const options = fixture(t);
+  let rounds = 0;
+  options.ask = async (id, role, title, prompt, data) => {
+    if (role === "tl") return JSON.stringify({ brief: "change file" });
+    rounds++;
+    return JSON.stringify({ files: [{ path, content: "try " + rounds }] });
+  };
+  await assert.rejects(
+    executeJob(options, {
+      test: async () => ({ ok: false, log: "TypeError: x is undefined\n    at sum (src/demo.js:1:9)" }),
+      deliver: () => assert.fail(),
+    }),
+    /已自动修复 5 轮仍未通过[\s\S]*TypeError: x is undefined/
+  );
+  assert.equal(rounds, 6);
+});
+
+test("test logs keep the tail and hide secret-looking lines", () => {
+  const log = testLog("\x1b[31mFAIL\x1b[0m src/a.test.js\napi_key=abcdefghijkl\n", "x".repeat(20) + "\nError: boom", 60);
+  assert.match(log, /Error: boom$/);
+  assert.doesNotMatch(log, /abcdefghijkl|\x1b/);
+  assert.match(testLog("FAIL a\napi_key=abcdefghijkl"), /^FAIL a\n\[已隐去疑似敏感信息的一行\]$/);
 });

@@ -61,7 +61,21 @@ async function git(cwd, signal, ...args) {
   }
 }
 
+// The end of a test run's output, for the developer to debug from. Lines that look like
+// secrets are hidden, so the log can go to the model like the code it came from.
+export function testLog(stdout = "", stderr = "", limit = 8000) {
+  const text = (String(stdout) + "\n" + String(stderr))
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""))
+    .split("\n")
+    .map((l) => (sensitive.test(l) ? "[已隐去疑似敏感信息的一行]" : l.slice(0, 500)))
+    .join("\n")
+    .trim();
+  return text.length > limit ? "…（只保留最后 " + limit + " 字符）\n" + text.slice(-limit) : text;
+}
+
 // A project image saved by 辅助配置 wins over the machine-wide default.
+// Returns { ok, log }. Throws only when the test environment itself is unusable.
 export async function testInDocker(cwd, test, signal, image = defaultImage) {
   check(
     /^[\w][\w.:-]{0,70}$/.test(test) &&
@@ -69,7 +83,7 @@ export async function testInDocker(cwd, test, signal, image = defaultImage) {
       /^[a-z0-9][a-z0-9._:/@-]+$/.test(image)
   );
   const name = "agentdesk-" + randomUUID();
-  const opts = { env: env(), timeout: 180000, signal, maxBuffer: 512000 };
+  const opts = { env: env(), timeout: 180000, signal, maxBuffer: 4_000_000 };
   // Copy into tmpfs. No host writes, auth mounts, or network. The image may supply /opt/deps/node_modules.
   const command =
     'set -eu; mkdir /work/repo; cd /work/repo; tar -C /source --exclude=.git -cf /work/src.tar . && tar -xf /work/src.tar || exit 125; if [ -d /opt/deps/node_modules ]; then ln -s /opt/deps/node_modules node_modules; fi; exec npm run "$1"';
@@ -108,21 +122,40 @@ export async function testInDocker(cwd, test, signal, image = defaultImage) {
       ],
       opts
     );
-    return true;
+    return { ok: true, log: "" };
   } catch (e) {
     if (e.killed || signal?.aborted || typeof e.code !== "number")
       await run("docker", ["rm", "-f", name], {
         env: env(),
         timeout: 10000,
       }).catch(() => {});
+    signal?.throwIfAborted();
+    if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      return { ok: false, log: "测试输出超过 4 MB，已被终止。请减少测试中的打印输出。\n" + testLog(e.stdout, e.stderr) };
+    // A run that never ends is usually the change itself, e.g. a loop or an open handle.
+    if (e.killed && !signal?.aborted)
+      return {
+        ok: false,
+        log:
+          "测试在 " + opts.timeout / 1000 + " 秒内没有结束，已被终止。请检查死循环、未关闭的定时器或服务器、等待网络（容器无网络）等。\n" +
+          testLog(e.stdout, e.stderr),
+      };
     check(
       typeof e.code === "number" && e.code > 0 && e.code < 125,
-      "Docker 不可用、镜像缺失或测试超时，请检查测试环境"
+      "Docker 不可用或镜像缺失，请检查测试环境"
     );
-    return false;
+    return { ok: false, log: testLog(e.stdout, e.stderr) || "测试失败，没有输出" };
   }
 }
 
+// Parses a model reply, or returns undefined so the caller can ask again.
+function parsed(text) {
+  try {
+    return JSON.parse(text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"));
+  } catch {
+    return undefined;
+  }
+}
 function json(text) {
   try {
     return JSON.parse(
@@ -415,13 +448,19 @@ async function runJob(
   const created = new Set();
   const developer = stage("fullstack", "全栈实现", plan.brief);
   let review, patch, last, feedback, rejected;
-  const attempts = level >= 3 ? 4 : 2;
+  // Failures go back to the developer until the change passes or the rounds run out.
+  const attempts = level >= 3 ? 6 : 3;
+  const retry = (problem, kind) => {
+    feedback = problem;
+    rejected = kind === "rules" ? problem : undefined;
+    progress(kind === "test" ? "测试未通过，已把输出交给开发成员 · " + problem.slice(-300) : problem.slice(0, 400));
+  };
   for (let round = 0; round < attempts; round++) {
     guard();
     progress(
       round ? "自动修复 " + round + "/" + (attempts - 1) : "全栈成员正在生成限定文件变更"
     );
-    const changes = json(
+    const changes = parsed(
       await ask(
         developer,
         "fullstack",
@@ -431,6 +470,10 @@ async function runJob(
       )
     );
     guard();
+    if (!changes || typeof changes !== "object") {
+      retry("上一轮回复不是有效的 JSON，请严格只输出要求的 JSON 结构，不要附加说明或代码块以外的文字。");
+      continue;
+    }
     const proposed = [
       ...(Array.isArray(changes?.edits) ? changes.edits : []),
       ...(Array.isArray(changes?.files) ? changes.files : []),
@@ -440,12 +483,9 @@ async function runJob(
       written = await writeChanges(cwd, paths, context.map((f) => f.path), proposed, created);
     } catch (e) {
       if (!(e instanceof ChangeRejected)) throw e;
-      rejected = e.message;
-      feedback = "以下变更没有写入，请修正后只重新给出这些变更：\n" + e.message;
-      progress("变更未写入 · " + e.message.slice(0, 400));
+      retry("以下变更没有写入，请修正后只重新给出这些变更：\n" + e.message, "rules");
       continue;
     }
-    rejected = undefined;
     // Keep the context current, so the next round's old text matches the files.
     for (const path of written) {
       const content = await readFile(join(cwd, path), "utf8");
@@ -465,24 +505,34 @@ async function runJob(
       base,
       "--"
     );
-    check(
-      patch.trim() && patch.length <= patchLimit && !sensitive.test(patch),
-      "差异为空、超过 " + patchLimit + " 字符或含敏感信息，已停止"
-    );
+    if (!patch.trim()) {
+      retry("目前相对基线没有任何差异，请按定案给出实际修改。");
+      continue;
+    }
+    if (patch.length > patchLimit) {
+      retry("累计差异超过 " + patchLimit + " 字符，请收敛改动范围，删去与定案无关的修改。");
+      last = patch.slice(0, 20000);
+      continue;
+    }
+    check(!sensitive.test(patch), "差异含疑似敏感信息，已停止，未推送");
     last = patch;
     let testEvidence = "not run";
     if (level >= 3) {
       progress("隔离容器运行 npm run " + policy.test);
       guard();
-      const ok = await (deps.test ?? testInDocker)(
+      const outcome = await (deps.test ?? testInDocker)(
         cwd,
         policy.test,
         signal,
         policy.image || defaultImage
       );
-      if (!ok) {
-        feedback =
-          "测试未通过，请核对逻辑和测试。原始日志不保留，不会发给模型。";
+      const tested = typeof outcome === "boolean" ? { ok: outcome, log: "" } : outcome;
+      if (!tested.ok) {
+        retry(
+          "npm run " + policy.test + " 未通过。请根据下面的输出定位原因并修复代码（如果是测试本身写错，也可以修正测试）：\n" +
+            (tested.log || "没有输出"),
+          "test"
+        );
         continue;
       }
       testEvidence = "npm run " + policy.test + " passed in isolated container";
@@ -503,8 +553,11 @@ async function runJob(
     }
     guard();
     review ??= stage("review", "独立审查与验证", plan.brief);
-    const result = json(
-      await ask(
+    // An unusable review is asked again; it is not the developer's problem.
+    let result;
+    for (let tries = 0; tries < 2 && !result; tries++) {
+      const answer = parsed(
+        await ask(
         review,
         "review",
         "独立审查与验证",
@@ -517,22 +570,23 @@ async function runJob(
           changed: context.filter((f) => created.has(f.path) && f.content.length <= 30000),
         }
       )
-    );
-    check(
-      typeof result?.pass === "boolean" &&
-        typeof result.evidence === "string" &&
-        result.evidence.trim() &&
-        result.evidence.length <= 2500,
-      "独立审查没有提供有效证据"
-    );
-    feedback = result.evidence;
+      );
+      if (
+        typeof answer?.pass === "boolean" &&
+        typeof answer.evidence === "string" &&
+        answer.evidence.trim() &&
+        answer.evidence.length <= 2500
+      )
+        result = answer;
+    }
+    check(result, "独立审查两次都没有返回有效结论，已停止，未推送");
     if (!result.pass) {
-      progress("独审待修复 · " + feedback.slice(0, 400));
+      retry("独立审查未通过，请逐条修复：\n" + result.evidence);
       continue;
     }
-    finishStage(review, result.evidence);
-    finishStage(developer, "冻结变更\n" + patch);
-    const verdict = json(
+    let verdict;
+    for (let tries = 0; tries < 2 && !verdict; tries++) {
+      const answer = parsed(
       await ask(
         job.id,
         "tl",
@@ -545,14 +599,22 @@ async function runJob(
           test: testEvidence,
         }
       )
-    );
-    check(
-      verdict?.approved === true &&
-        typeof verdict.summary === "string" &&
-        verdict.summary.trim() &&
-        verdict.summary.length <= 3000,
-      "TL 未批准本次交付，未推送"
-    );
+      );
+      if (
+        typeof answer?.approved === "boolean" &&
+        typeof answer.summary === "string" &&
+        answer.summary.trim() &&
+        answer.summary.length <= 3000
+      )
+        verdict = answer;
+    }
+    check(verdict, "TL 两次都没有返回有效的验收结论，已停止，未推送");
+    if (!verdict.approved) {
+      retry("TL 验收未通过，请按以下意见修改：\n" + verdict.summary);
+      continue;
+    }
+    finishStage(review, result.evidence);
+    finishStage(developer, "冻结变更\n" + patch);
     guard();
     // At L4+ the copy is removed after delivery, so only the branch is reported.
     let report =
@@ -604,8 +666,9 @@ async function runJob(
   }
   check(
     false,
-    rejected
-      ? ("变更多次不符合要求，已停止，未推送。" + rejected).slice(0, 1500)
-      : "未通过测试或独立审查，已停止，未推送。" + (feedback ?? "").slice(0, 400)
+    (rejected
+      ? "变更多次不符合要求，已停止，未推送。" + rejected
+      : "已自动修复 " + (attempts - 1) + " 轮仍未通过，已停止，未推送。最后一轮的问题：\n" + (feedback ?? "")
+    ).slice(0, 1500)
   );
 }
