@@ -44,7 +44,9 @@ export function connect() {
     // v3: a bug fix round re-sends the developer request, so 20,000 Token per bug stopped every repair.
     if (version < 3) db.exec(raise("bugTokens", 20000, 150000));
     // v4: a developer call carries about 100,000 tokens of code, so 400,000 per member allowed only four.
-    if (version < 4) db.exec(raise("agentTokens", 400000, 500000) + "PRAGMA user_version=4");
+    if (version < 4) db.exec(raise("agentTokens", 400000, 500000));
+    // v5: fixing one bug takes a material request, a developer round and the checks, about 200,000 tokens.
+    if (version < 5) db.exec(raise("bugTokens", 150000, 300000) + "PRAGMA user_version=5");
     db.exec("COMMIT");
   } catch (e) {
     db.close();

@@ -4,7 +4,7 @@ import { tx } from "./db.mjs";
 import * as bridge from "./bridge.mjs";
 
 export const defaults = Object.freeze({
-  featureTokens: 600000, projectTokens: 0, bugTokens: 150000, agentTokens: 500000, requestTokens: 120000, maxCalls: 60, maxMinutes: 90,
+  featureTokens: 600000, projectTokens: 0, bugTokens: 300000, agentTokens: 500000, requestTokens: 120000, maxCalls: 60, maxMinutes: 90,
   maxRepairs: 5, maxBugFixes: 3, maxNoProgress: 2, maxDisputes: 2, maxArbitrations: 1, maxPostFix: 1, maxReviews: 2, maxApiRetries: 2,
   maxDesigns: 2, maxUSD: 0, usdPerMillion: 0, economy: 1,
 });
@@ -181,10 +181,9 @@ export function settleUsage(r, tokens) {
     if (!f) return;
     f.tokens += amount - row.tokens;
     const l = r.limits ?? f.config, t = usage(db, r.p, r.feature, row.role, row.bug);
-    // The per-request limit is enforced before sending. Afterwards only running totals count: output and thinking length
-    // cannot be known up front, and stopping here threw away an answer already paid for.
-    if (t.agent > l.agentTokens || (row.bug && t.perBug > l.bugTokens) ||
-      (l.projectTokens && t.total >= l.projectTokens * 0.95)) f.exhausted = "用量超出执行预算，暂停交付";
+    // Member, bug and project limits are enforced before each call (reserveBudget), so going over here only stops the next
+    // call. Marking the flow exhausted after the fact threw away answers already paid for. The requirement total and the
+    // cost ceiling stay hard limits.
     if (f.tokens >= l.featureTokens * 0.95) f.exhausted = "需求预算不足，已保存执行记录";
     if (l.maxUSD && t.usd >= l.maxUSD * 0.95) f.exhausted = "费用预算耗尽";
     write(db, r.p, f);
