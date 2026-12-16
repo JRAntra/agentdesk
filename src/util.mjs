@@ -4,8 +4,9 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
+// Require a word boundary so the end of identifiers such as "task-" cannot start a key.
 export const sensitive =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-(?:ant-|proj-)?|AIza|gh[pousr]_|github_pat_|ya29\.)[\w.-]{16,}|\bBearer\s+[\w.~+/-]{16,}=*|(?:api[_-]?key|password|client_secret|access_token|refresh_token|cookie)\s*["']?\s*[:=]\s*["']?[^\s"',}]{5,}|(?<![\w.+-])(?!git@)[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:\bsk-(?:ant-|proj-)?|AIza|gh[pousr]_|github_pat_|ya29\.)[\w.-]{16,}|\bBearer\s+[\w.~+/-]{16,}=*|(?:api[_-]?key|password|client_secret|access_token|refresh_token|cookie)\s*["']?\s*[:=]\s*["']?[^\s"',}]{5,}|(?<![\w.+-])(?!git@)[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
 export const ID = /^[a-zA-Z0-9_.:-]{1,120}$/;
 export const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 export const STATUSES = "todo running blocked review done failed".split(" ");
