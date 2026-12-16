@@ -211,7 +211,8 @@ export async function sweepRuns(results, running) {
 
 const DEV = 'JSON only: {"edits":[{"path":"existing file","old":"exact current text","new":"replacement"}],"files":[{"path":"new file","content":"full text"}]}. ' +
   "old: verbatim and unique, within one excerpt (never across 「⋯ 省略 ⋯」); edits apply in order; （片段） files are never rewritten whole. New files only inside 授权路径. " +
-  "Change only shown files, as decided: no deletions, config, commands or claims of execution. With 反馈, fix only that.";
+  "Change only shown files, as decided: no deletions, config, commands or claims of execution. With 反馈, fix only that. " +
+  'If code you must change is in an omitted part, return {"edits":[],"files":[],"need":["file path from 目录 or exact code name to show"]} instead of guessing.';
 async function runJob({ job, policy, signal, ask, guard, progress, stage, finishStage }, deps, run) {
   const { flow } = run, { config } = flow, { level, paths, files } = policy, { size } = flow.data();
   const locked = flow.data().requirements.at(-1), previous = locked && flow.data();
@@ -254,14 +255,18 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const context = [], anchors = new Map(), skipped = [], requestLimit = config.requestTokens ?? limits.requestTokens;
   const contextSize = () => context.reduce((s, f) => s + f.path.length + f.text.length, 0);
   const remember = (path, text) => { const f = context.find((f) => f.path === path); if (f) f.text = text; else context.push({ path, text }); };
-  let focus = focusTerms(job.title, job.description), shown = [], feedback, rejected;
+  let focus = focusTerms(job.title, job.description), shown = [], feedback, rejected, materialAsks = 0;
+  const requested = new Set();
   const show = (f, cap, terms) => f.text.length <= cap ? { path: f.path, content: f.text }
     : { path: f.path, content: excerptFile(f.text, [...terms, ...(anchors.get(f.path) ?? [])], cap), excerpt: true };
   const estimate = (text, role) => estimateTokens(text) + 600 + outputReserve(role);
   // The largest per-file allowance that fits the target.
   function fit(build, role, target = Math.floor(requestLimit * 0.9)) {
     let text;
-    for (const cap of feedback ? [2000, 1200, 800] : [3000, 2000, 1200, 800]) if (estimate((text = build(cap)), role) <= target) break;
+    // Per-file excerpt size in characters: as large as the request target allows. 3,000 at most used to hide the code a
+    // change needed in large files such as ui/app.jsx; repairs of written changes stay on small excerpts.
+    for (const cap of feedback && created.size ? [3000, 2000, 1200, 800] : [16000, 10000, 6000, 3000, 2000, 1200, 800])
+      if (estimate((text = build(cap)), role) <= target) break;
     const tokens = estimate(text, role), large = [...context].sort((a, b) => b.text.length - a.text.length).slice(0, 4);
     check(tokens <= requestLimit, "缩减后单次请求仍约 " + num(tokens) + " Token，超过上限 " + num(requestLimit) + "。较大的文件：" +
       large.map((f) => f.path + "（" + Math.round(f.text.length / 1000) + " 千字符）").join("、") + "。请拆分需求、减少上下文文件或调高单次请求上限");
@@ -354,7 +359,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     // names once left only a file the ruling forbade, and the developer could not change anything.
     if (feedback && created.size) {
       terms = [...codeTerms(feedback), ...focus.slice(0, 12)];
-      open = context.filter((f) => created.has(f.path) || feedback.includes(f.path.split("/").at(-1)));
+      open = context.filter((f) => created.has(f.path) || requested.has(f.path) || feedback.includes(f.path.split("/").at(-1)));
       if (!open.some((f) => created.has(f.path))) open = context;
     } else if (feedback) terms = [...codeTerms(feedback), ...focus];
     shown = open.map((f) => show(f, cap, terms));
@@ -447,6 +452,24 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     guard();
     if (!changes || typeof changes !== "object") return retry("上一轮回复不是有效的 JSON，请严格只输出要求的 JSON 结构，不要附加说明。");
     const proposed = [...list(changes.edits), ...list(changes.files), ...list(changes.changes)];
+    // The developer may ask for code it could not see. Add it and ask again within the same round: not a defect.
+    const need = [...strings(changes.need, 12, 2), ...(proposed.length ? [] : codeTerms(changes.notes ?? ""))];
+    if (!proposed.length && need.length && materialAsks < 2) {
+      materialAsks++;
+      // Requests are often sentences ("ui/app.jsx (the card render)…"): pick out known paths and code names.
+      const files = [...new Set(need.flatMap((w) => tree.filter((t) => w.includes(t.path)).map((t) => t.path)))];
+      for (const path of files.filter((f) => !context.some((c) => c.path === f))) {
+        guard();
+        const problem = await read(path);
+        if (problem) skipped.push(path + "（" + problem + "）");
+      }
+      const terms = [...new Set(need.flatMap((w) => [...codeTerms(w), ...(w.match(/\b[A-Za-z_$][\w$]{3,40}\b/g) ?? [])]
+        .filter((t) => !files.some((f) => f.includes(t)) && !/^(the|and|for|with|only|must|where|after|that|this|from|existing|definition|call|signature|render|modified|verify|maps|values|task|card|board|snapshot|refresh)$/i.test(t))))].slice(0, 20);
+      for (const f of context) if (files.includes(f.path) || terms.some((t) => f.text.includes(t))) requested.add(f.path);
+      focus = [...new Set([...terms, ...focus])].slice(0, 60);
+      progress("开发成员请求补充材料：" + need.slice(0, 8).join("、") + "，已补充并重新派工（不计修复轮）");
+      return develop(round);
+    }
     if (!proposed.length) return retry("上一轮没有给出任何修改：edits 和 files 都为空。请按定案给出实际的代码修改，严格使用 " +
       '{"edits":[{"path","old","new"}],"files":[{"path","content"}]} 结构，修改材料中已提供的文件。', "rules");
     let written;
