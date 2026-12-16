@@ -373,7 +373,9 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const requirement = (r, extra = bullets(r?.dependencies ?? plan.dependencies)) =>
     "## 定案\n" + plan.brief + "\n## 验收标准\n" + bullets(r?.acceptance ?? plan.acceptance) + (extra ? "\n## 依赖与限制\n" + extra : "") +
     (notes ? "\n## 客户补充（与定案冲突时以此为准）\n" + notes : "");
-  const frozen = context.map((f) => f.path).filter(isTestFile);
+  // Read-only: tests and entry points as they exist at the base. Files the developer created stay its own to change;
+  // listing them here made it refuse to update its own tests when the client changed the rule.
+  const frozen = context.map((f) => f.path).filter((p) => isTestFile(p) && !created.has(p) && tree.some((t) => t.path === p));
   // Repairs see changed files and those the feedback names, excerpted around its terms.
   const developerText = (cap, spec) => {
     let open = context, terms = focus;
@@ -390,7 +392,8 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
       hidden.length ? "## 本轮未展开（不可修改）\n" + hidden.join("、") : "", skipped.length ? "## 未读取\n" + skipped.join("、") : "",
       created.size ? "## 已改文件（上方为改后内容）\n" + [...created].join("、") : "", feedback ? "## 反馈\n" + feedback : "",
       "## 约束\n禁止修改已有验收测试或配置，只修改业务实现；新增独立单测可用新文件。" +
-        (frozen.length ? "\n以下文件由测试流程执行，只读：" + frozen.join("、") : "")].filter(Boolean).join("\n");
+        (frozen.length ? "\n以下已有文件由测试流程执行，只读：" + frozen.join("、") : "") +
+        (created.size ? "\n你新建或改过的文件（含新测试）可以继续修改：" + [...created].join("、") : "")].filter(Boolean).join("\n");
   };
   // A development round plus verification must fit the budget, or stop before spending.
   const { featureTokens: budget, agentTokens } = config, { tokens = 0 } = flow.data();
