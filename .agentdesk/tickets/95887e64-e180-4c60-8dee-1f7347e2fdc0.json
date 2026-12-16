@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "95887e64-e180-4c60-8dee-1f7347e2fdc0",
+  "kind": "requirement",
+  "title": "agentdesk项目自动化权限bug",
+  "description": "",
+  "agentId": "tl",
+  "status": "review",
+  "updatedAt": "2026-12-15T20:20:56.472Z",
+  "events": [
+    {
+      "at": "2026-12-15T20:19:08.916Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:08.985Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:08.989Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:08.993Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:45.958Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:45.962Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:45.965Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:45.967Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:45.968Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:36.131Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:36.136Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:56.468Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:56.472Z",
+      "agentId": "tl",
+      "title": "agentdesk项目自动化权限bug",
+      "status": "review",
+      "message": "等待验收",
+      "source": "project"
+    }
+  ]
+}

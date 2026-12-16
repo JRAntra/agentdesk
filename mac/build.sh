@@ -22,13 +22,8 @@ for asset in index.html app.js app.css; do
         exit 1
     fi
 done
-modules=(governance.mjs quality.mjs store.mjs roles.mjs events.mjs effort.mjs catalog.mjs routes.mjs dispatch.mjs desktop.mjs queue.mjs worker.mjs policy.mjs delivery.mjs accounts.mjs login.mjs executor.mjs bridge.mjs privacy.mjs mcp.mjs bridge-cli.mjs chat.mjs setup.mjs repos.mjs)
-for module in "${modules[@]}"; do
-    if [[ ! -f "$desk_dir/$module" ]]; then
-        printf 'Missing store module: %s\n' "$desk_dir/$module" >&2
-        exit 1
-    fi
-done
+modules=("$desk_dir"/src/*.mjs)
+[[ -f "$desk_dir/src/desktop.mjs" ]] || { printf 'Missing src/desktop.mjs\n' >&2; exit 1; }
 
 staging="$(mktemp -d "$dist/.agent-desk.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
@@ -37,10 +32,7 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Web" "$contents/Helpers"
 cp "$node_path" "$contents/Helpers/node"
 cp "$dist/index.html" "$dist/app.js" "$dist/app.css" "$contents/Resources/Web/"
-for module in "${modules[@]}"; do
-    cp "$desk_dir/$module" "$contents/Resources/"
-done
-cp "$dist/mcp-sdk.mjs" "$contents/Resources/"
+cp "${modules[@]}" "$contents/Resources/"
 "$contents/Helpers/node" "$contents/Resources/mcp.mjs" --project "$desk_dir" < /dev/null
 plist="$contents/Info.plist"
 plutil -create xml1 "$plist"
@@ -49,8 +41,8 @@ plutil -insert CFBundleDisplayName -string AgentDesk "$plist"
 plutil -insert CFBundleIdentifier -string com.jrantra.agentdesk "$plist"
 plutil -insert CFBundleExecutable -string AgentDesk "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
-plutil -insert CFBundleVersion -string 10 "$plist"
-plutil -insert CFBundleShortVersionString -string 3.0 "$plist"
+plutil -insert CFBundleVersion -string 11 "$plist"
+plutil -insert CFBundleShortVersionString -string 3.1 "$plist"
 plutil -insert LSMinimumSystemVersion -string 11.0 "$plist"
 plutil -insert NSHighResolutionCapable -bool YES "$plist"
 plutil -insert NSMicrophoneUsageDescription -string "Dictate messages to the project Tech Leader." "$plist"

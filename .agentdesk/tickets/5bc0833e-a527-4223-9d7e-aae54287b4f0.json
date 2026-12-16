@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "5bc0833e-a527-4223-9d7e-aae54287b4f0",
+  "kind": "subtask",
+  "parentId": "6fcb3d79-1c56-4c1d-9812-84ec5ca5ca25",
+  "title": "任务删除功能独立测试设计与复现验证",
+  "description": "",
+  "agentId": "tester",
+  "status": "review",
+  "updatedAt": "2026-12-16T05:03:02.887Z",
+  "events": [
+    {
+      "at": "2026-12-16T05:02:23.389Z",
+      "agentId": "tester",
+      "title": "任务删除功能独立测试设计与复现验证",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:02:46.672Z",
+      "agentId": "tester",
+      "title": "任务删除功能独立测试设计与复现验证",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:03:02.881Z",
+      "agentId": "tester",
+      "title": "任务删除功能独立测试设计与复现验证",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:03:02.887Z",
+      "agentId": "tester",
+      "title": "任务删除功能独立测试设计与复现验证",
+      "status": "review",
+      "message": "等待验收",
+      "source": "project"
+    }
+  ]
+}

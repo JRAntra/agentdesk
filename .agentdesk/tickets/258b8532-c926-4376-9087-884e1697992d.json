@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "258b8532-c926-4376-9087-884e1697992d",
+  "kind": "task",
+  "title": "项目自动化bug",
+  "description": "在调整项目自动化等级的时候，做选择之后会自动恢复为L0，请修复。\n还有如果L1-L6需要给权限或者设置，你需要做一些指导来引导用户完成设置",
+  "agentId": "tl",
+  "status": "todo",
+  "updatedAt": "2026-12-15T20:15:53.057Z",
+  "events": [
+    {
+      "at": "2026-12-15T20:13:51.406Z",
+      "agentId": "tl",
+      "title": "项目自动化bug",
+      "status": "todo",
+      "message": "创建任务",
+      "source": "manual"
+    },
+    {
+      "at": "2026-12-15T20:13:59.575Z",
+      "agentId": "tl",
+      "title": "项目自动化bug",
+      "status": "todo",
+      "message": "",
+      "source": "manual"
+    },
+    {
+      "at": "2026-12-15T20:15:53.057Z",
+      "agentId": "tl",
+      "title": "项目自动化bug",
+      "status": "todo",
+      "message": "",
+      "source": "manual"
+    }
+  ]
+}

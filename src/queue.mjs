@@ -1,0 +1,252 @@
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { ID, UUID, check, clean, detach, eventTitle, optionalEffort, projectId as identify, safePath, sensitive, within } from "./util.mjs";
+import { tx } from "./db.mjs";
+import { boundProject, publish } from "./bridge.mjs";
+import { activate, checkpoint, planFeature, readFlow, resumeTask, syncFlow } from "./flow.mjs";
+import { routesFor } from "./llm.mjs";
+
+const must = (ok, message) => { if (!ok) throw new Error(message); };
+const policyDefaults = { level: 0, paused: false, paths: [], files: [], test: "", base: "main", repo: "", workflow: "", verifyUrl: "",
+  image: "" };
+export function validatePolicy(data, confirmed) {
+  const level = data?.level;
+  check(Number.isInteger(level) && level >= 0 && level <= 5 && typeof data.paused === "boolean");
+  const p = { ...policyDefaults, level, paused: data.paused };
+  for (const k of ["test", "base", "repo", "workflow", "verifyUrl", "image"]) {
+    p[k] = data[k] ?? policyDefaults[k];
+    check(typeof p[k] === "string" && p[k].length <= 256 && !sensitive.test(p[k]));
+  }
+  for (const k of ["paths", "files"]) {
+    const values = data[k] ?? [];
+    check(Array.isArray(values) && values.length <= 25);
+    p[k] = [...new Set(values.map((f) => (typeof f === "string" ? f.replace(/\/$/, "") : f)))];
+    check(p[k].every(safePath), "仅允许安全的相对路径，排除隐藏文件、凭据和依赖配置");
+  }
+  check(!p.image || /^agentdesk-test\/[a-f0-9]{20}:[a-f0-9]{12}$/.test(p.image), "测试镜像无效，请用「辅助配置」重新构建");
+  if (level && !p.paused) {
+    check(confirmed === true, "请先确认本次授权");
+    check(p.files.length && p.files.every((f) => within(f, p.paths)), "请列出授权目录内的上下文文件");
+    if (level >= 3) check(/^[a-zA-Z0-9_][\w.:-]{0,70}$/.test(p.test), "请填写单个 npm 脚本名");
+    if (level >= 4) check(/^[\w-]+\/[\w-][\w.-]*$/.test(p.repo) && /^[\w-][\w./-]*$/.test(p.base) && !p.base.includes("..") &&
+      !/prod|\bprd\b/i.test(p.base), "请核对 GitHub 仓库与目标分支");
+    const u = level === 5 && URL.parse(p.verifyUrl);
+    if (level === 5) check(p.base === "main" && /^[\w-]+[\w.-]*\.ya?ml$/.test(p.workflow) && u?.protocol === "https:" && !u.username &&
+      !u.password && !u.search && !u.hash && u.hostname.includes(".") && !/prod|\bprd\b|localhost/i.test(p.workflow + u.href),
+      "L5 只支持 main 上的预发布工作流与公开 HTTPS 验证地址");
+  }
+  return { ...p, revision: randomUUID() };
+}
+export function policyFor(db, id) {
+  const row = db.prepare("SELECT policy FROM automation WHERE project=?").get(id);
+  return row ? JSON.parse(row.policy) : { ...policyDefaults };
+}
+const get = (db, p, id) => db.prepare("SELECT * FROM requirements WHERE project=? AND id=?").get(p, id);
+const update = (db, p, id, set, ...values) => db.prepare(`UPDATE requirements SET ${set} WHERE project=? AND id=?`).run(...values, p, id);
+const permitOf = (db, p, id) => db.prepare("SELECT * FROM permits WHERE project=? AND id=?").get(p, id);
+function authorize(db, project, id, implement, routes, retry) {
+  const prev = permitOf(db, project, id), policy = policyFor(db, project);
+  if (retry && prev?.revision) {
+    const f = readFlow(db, project, id);
+    check(!prev.started || (f?.phase === "CREATED" && f.workspace != null && f.sha == null && !f.shipping),
+      "已进入仓库执行，请核对历程后按需新建需求，避免重复推送");
+    check(policy.revision === prev.revision, "授权已变更，请按当前设置提交新需求");
+    implement = true;
+  }
+  if (implement) {
+    check(policy.level > 0 && !policy.paused && policy.revision, "项目自动化未启用");
+    if (policy.level >= 2) check(routes.fullstack?.provider && routes.review?.provider, "请先配置全栈与独立审查成员");
+    if (policy.level >= 3) check(routes.tester?.provider, "请先配置独立测试成员");
+  }
+  const accounts = Object.entries(routes).filter(([, r]) => r.provider && !r.error).map(([role, r]) => [role, r.account ?? "default"]);
+  db.prepare("INSERT OR REPLACE INTO permits(project,id,revision,accounts) VALUES(?,?,?,?)")
+    .run(project, id, implement ? policy.revision : null, JSON.stringify(Object.fromEntries(accounts)));
+}
+
+const leaseMs = 120000;
+const publicMessage = { running: "处理中", blocked: "需要确认", review: "等待验收", failed: "执行未完成", done: "已验收" };
+function record(db, row, message, after, metadata) {
+  const at = new Date(Math.max(Date.now(), Date.parse(row.updated) + 1 || 0, Date.parse(after) + 1 || 0)).toISOString();
+  update(db, row.project, row.id, "updated=?", at);
+  const event = { id: row.id, title: row.title, agentId: row.agentId, source: "queue", kind: "requirement", at,
+    status: row.state === "queued" ? "running" : row.state, message, description: row.updated ? undefined : row.description, ...metadata };
+  const link = boundProject(db, row.project);
+  if (link) publish(link.path, { ...event, message: publicMessage[event.status], description: "" },
+    { expectedProject: link.expectedProject, kind: row.parent ? "subtask" : "requirement", parentId: row.parent ?? undefined });
+  db.prepare("INSERT INTO changes VALUES(?,?,?)").run(row.project, row.id, JSON.stringify(event));
+}
+function insert(db, p, id, parent, agentId, title, description, state) {
+  db.prepare("INSERT INTO requirements(project,id,parent,agentId,title,description,state) VALUES(?,?,?,?,?,?,?)")
+    .run(p, id, parent, agentId, title, description, state);
+  return get(db, p, id);
+}
+
+export function enqueue(db, project, tasks, payload, retry) {
+  const id = retry ? payload.taskId : payload.id;
+  must(typeof id === "string" && UUID.test(id), "无效需求 ID");
+  const p = project.id, task = tasks.find((t) => t.id === id), row = get(db, p, id);
+  let title, description, message;
+  if (retry) {
+    must(row && !row.parent && ["failed", "blocked"].includes(row.state) && task?.status === row.state && task.updatedAt === payload.expectedAt,
+      "需求已更新或无法重试，请刷新");
+    message = clean(payload.message ?? "", 2000);
+  } else {
+    title = eventTitle(clean(payload.title, 100));
+    description = clean(payload.description ?? "", 4000);
+    if (row && !row.parent && row.title === title && row.description === description) return;
+    must(!row && !task, "需求 ID 已被使用");
+  }
+  must(identify(project.path) === p, "项目路径已改变");
+  const routes = routesFor(project.path), usable = Object.entries(routes).filter(([, r]) => !r.error);
+  must(routes.tl && !routes.tl.error && usable.some(([role]) => role !== "tl"), "请先配置技术负责人和至少一位其他成员的派工设置");
+  if (retry) resumeTask(db, project, id);
+  else planFeature(db, project, id, title, payload.size, payload.implement === true ? policyFor(db, p).level : 0);
+  authorize(db, p, id, payload.implement === true && !retry, routes, retry);
+  if (retry) {
+    const messages = JSON.parse(row.messages).concat(message || []);
+    update(db, p, id, "state='queued',messages=?", JSON.stringify(messages));
+    record(db, { ...row, state: "queued" }, message ? "补充后重试 · " + message : "重新提交", task.updatedAt);
+  } else record(db, insert(db, p, id, null, "tl", title, description, "queued"), "已提交，等待技术负责人接单");
+  const providers = Object.fromEntries(usable.map(([role, r]) => [role, r.provider]));
+  update(db, p, id, "providers=?", JSON.stringify(providers));
+  return id;
+}
+const worker = fileURLToPath(new URL("./worker.mjs", import.meta.url));
+export const kick = (p, id) => detach(worker, [p, id], () => kickFailed(p, id));
+export function kickFailed(p, id) {
+  tx((db) => {
+    const row = get(db, p, id);
+    if (row?.state === "queued") close(db, row, "failed", "无法启动派工，请检查安装后重试");
+  });
+}
+export function attachRequirements(db, p, tasks) {
+  const rows = db.prepare("SELECT r.id,parent,state,result,started FROM requirements r LEFT JOIN permits USING(project,id) WHERE project=? ORDER BY r.rowid");
+  for (const row of rows.iterate(p)) {
+    const task = tasks.get(row.id), live = ["queued", "running"].includes(row.state);
+    if (!task) continue;
+    task.localExecution = true;
+    task.result = live ? "" : row.result;
+    if (row.parent) {
+      task.parentId = row.parent;
+      tasks.get(row.parent)?.children.push(row.id);
+    } else {
+      const f = readFlow(db, p, row.id);
+      task.isRequirement = true;
+      if (f) task.status = f.phase === "COMPLETED" ? "done" : row.state;
+      if (f?.phase === "CANCELLED" || (row.started && (!f?.workspace || f.shipping || f.sha))) task.executed = true;
+      task.children = [];
+    }
+    if (live) task.status = "running";
+  }
+}
+export function claim(p, id) {
+  const token = randomUUID();
+  return tx((db) => {
+    if (!db.prepare("UPDATE requirements SET state='running',token=?,deadline=? WHERE project=? AND id=? AND parent IS NULL AND state='queued'")
+      .run(token, Date.now() + leaseMs, p, id).changes) return null;
+    const row = get(db, p, id), permit = permitOf(db, p, id), policy = policyFor(db, p), revision = permit?.revision;
+    if (revision && (policy.revision !== revision || policy.paused || !policy.level)) {
+      end(db, row, "blocked", "授权已变更，请重新核对");
+      return null;
+    }
+    record(db, row, "技术负责人已接单");
+    const { path } = db.prepare("SELECT path FROM projects WHERE id=?").get(p);
+    return {
+      governance: activate(db, p, id, path, row.title, revision ? policy.level : 0), projectId: p, id, token, path,
+      title: row.title, description: row.description, previousResult: row.result, providers: JSON.parse(row.providers),
+      accounts: JSON.parse(permit?.accounts ?? "{}"), revision, messages: JSON.parse(row.messages),
+      children: db.prepare("SELECT id,agentId,title,description AS brief,state AS status,result FROM requirements WHERE project=? AND parent=? ORDER BY rowid")
+        .all(p, id),
+    };
+  });
+}
+export function heartbeat({ projectId, id, token }) {
+  const now = Date.now();
+  return tx((db) => !!db.prepare("UPDATE requirements SET deadline=? WHERE project=? AND id=? AND token=? AND deadline>?")
+    .run(now + leaseMs, projectId, id, token, now).changes);
+}
+function owned(db, job) {
+  const row = get(db, job.projectId, job.id);
+  must(row && job.token && row.token === job.token && row.deadline > Date.now(), "任务执行权已失效");
+  return row;
+}
+export function permission(job, start = false) {
+  return tx((db) => {
+    owned(db, job);
+    boundProject(db, job.projectId);
+    const policy = policyFor(db, job.projectId);
+    check(job.revision && policy.revision === job.revision && policy.level > 0 && !policy.paused, "授权已变更或已暂停，已停止后续操作");
+    if (start) check(db.prepare("UPDATE permits SET started=1 WHERE project=? AND id=? AND started=0").run(job.projectId, job.id).changes === 1,
+      "已开始执行，请勿重复派工");
+    return policy;
+  });
+}
+export const progress = (job, message) => tx((db) => record(db, owned(db, job), clean(message, 4000)));
+const meta = (v) => v === undefined || (typeof v === "string" && ID.test(v) && !sensitive.test(v));
+const count = (v) => v === undefined || (Number.isSafeInteger(v) && v >= 0);
+export function recordStage(job, stage) {
+  tx((db) => {
+    const root = owned(db, job), { id, agentId, status, provider, kind, model, tokens, durationMs } = stage;
+    const row = id === root.id ? root : get(db, root.project, id);
+    must(row && (row === root || row.parent === root.id) && row.state === "running" && row.agentId === agentId && status === "running" &&
+      ["OpenAI", "Anthropic", "Google"].includes(provider) && meta(model) && meta(kind) && count(tokens) && count(durationMs), "无效派工事件");
+    record(db, row, clean(stage.message, 360), undefined, { provider, kind, model, tokens, durationMs,
+      requestedEffort: optionalEffort(stage.requestedEffort), effort: optionalEffort(stage.effort) });
+  });
+}
+export function startChildren(job, children) {
+  tx((db) => {
+    for (const spec of children) {
+      const { agentId, title, brief, id: oldId } = spec, row = owned(db, job), id = oldId ?? randomUUID();
+      must(typeof agentId === "string" && agentId !== "tl" && ID.test(agentId) && !sensitive.test(agentId), "无效成员");
+      let child;
+      if (oldId != null) {
+        child = get(db, row.project, id);
+        must(child?.parent === row.id && child.agentId === agentId && child.title === eventTitle(title) &&
+          child.description === clean(brief, 6000) && ["blocked", "failed"].includes(child.state), "子任务不可重试");
+        update(db, row.project, id, "state='running',result=''");
+        child.state = "running";
+      } else child = insert(db, row.project, id, row.id, agentId, eventTitle(title), clean(brief, 6000), "running");
+      record(db, child, "技术负责人已派工");
+      record(db, row, "派工给 " + agentId + " · " + child.title);
+      spec.id = id;
+    }
+  });
+}
+function close(db, row, state, result) {
+  must(["review", "failed", "blocked"].includes(state), "无效交付状态");
+  result = clean(result, 24000);
+  if (!row.parent) checkpoint(db, row.project, row.id, state, result);
+  update(db, row.project, row.id, "state=?,token=NULL,deadline=NULL,result=?", state, result);
+  record(db, { ...row, state }, row.parent && state === "review" ? "已提交交付内容" : result);
+  if (!row.parent) syncFlow(db, row.project, row.id);
+}
+export function finishChild(job, id, status, result) {
+  tx((db) => {
+    owned(db, job);
+    const child = get(db, job.projectId, id);
+    must(child?.parent === job.id && child.state === "running", "子任务不可更新");
+    close(db, child, status, result);
+  });
+}
+function end(db, row, status, result) {
+  const active = db.prepare("SELECT * FROM requirements WHERE project=? AND parent=? AND state='running'").all(row.project, row.id);
+  must(!active.length || status !== "review", "仍有子任务执行中");
+  for (const child of active) close(db, child, "failed", "执行中断，请核对后重试");
+  close(db, row, status, result);
+}
+export const finish = (job, status, result) => tx((db) => end(db, owned(db, job), status, result));
+export function recover() {
+  return tx((db) => {
+    for (const row of db.prepare("SELECT * FROM requirements WHERE state='running' AND deadline<=?").all(Date.now()))
+      end(db, row, "failed", "执行中断，请核对已有交付后重试");
+    return db.prepare("SELECT project AS projectId,id FROM requirements WHERE state='queued' ORDER BY rowid").all();
+  });
+}
+export function cancelFeature(db, p, id) {
+  const row = get(db, p, id), flow = readFlow(db, p, id);
+  check(row && !row.parent && ["queued", "running"].includes(row.state) && flow && flow.phase !== "DELIVERING", "当前不能取消");
+  end(db, row, "failed", "客户已取消");
+  checkpoint(db, p, id, "cancelled", "客户已取消");
+  syncFlow(db, p, id);
+}

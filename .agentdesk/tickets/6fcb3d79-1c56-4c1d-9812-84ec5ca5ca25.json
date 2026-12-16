@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "6fcb3d79-1c56-4c1d-9812-84ec5ca5ca25",
+  "kind": "requirement",
+  "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+  "description": "",
+  "agentId": "tl",
+  "status": "review",
+  "updatedAt": "2026-12-16T05:03:42.775Z",
+  "events": [
+    {
+      "at": "2026-12-16T05:01:47.838Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:01:47.969Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:01:47.974Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:01:47.977Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:02:23.381Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:02:23.386Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:02:23.388Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:02:23.389Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:02:23.391Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:03:24.185Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:03:24.187Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:03:42.769Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T05:03:42.775Z",
+      "agentId": "tl",
+      "title": "在任务看板增加移除任务的功能用于删除不小心添加或失败的任务进程",
+      "status": "review",
+      "message": "等待验收",
+      "source": "project"
+    }
+  ]
+}

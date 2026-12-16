@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "97118333-dffc-4316-ae20-c4c9ed87eeab",
+  "kind": "subtask",
+  "parentId": "95887e64-e180-4c60-8dee-1f7347e2fdc0",
+  "title": "修复最高自动化权限刷新循环并实现前置配置校验与引导",
+  "description": "",
+  "agentId": "fullstack",
+  "status": "review",
+  "updatedAt": "2026-12-15T20:20:03.814Z",
+  "events": [
+    {
+      "at": "2026-12-15T20:19:45.964Z",
+      "agentId": "fullstack",
+      "title": "修复最高自动化权限刷新循环并实现前置配置校验与引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:45.971Z",
+      "agentId": "fullstack",
+      "title": "修复最高自动化权限刷新循环并实现前置配置校验与引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:03.811Z",
+      "agentId": "fullstack",
+      "title": "修复最高自动化权限刷新循环并实现前置配置校验与引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:03.814Z",
+      "agentId": "fullstack",
+      "title": "修复最高自动化权限刷新循环并实现前置配置校验与引导",
+      "status": "review",
+      "message": "等待验收",
+      "source": "project"
+    }
+  ]
+}

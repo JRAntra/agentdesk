@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "97c28616-ab66-4f03-a04f-ab2b346690ef",
+  "kind": "subtask",
+  "parentId": "95887e64-e180-4c60-8dee-1f7347e2fdc0",
+  "title": "设计最高权限锁定态、失败反馈与前置配置分步引导",
+  "description": "",
+  "agentId": "ux",
+  "status": "review",
+  "updatedAt": "2026-12-15T20:20:20.357Z",
+  "events": [
+    {
+      "at": "2026-12-15T20:19:45.966Z",
+      "agentId": "ux",
+      "title": "设计最高权限锁定态、失败反馈与前置配置分步引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:45.973Z",
+      "agentId": "ux",
+      "title": "设计最高权限锁定态、失败反馈与前置配置分步引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:19:48.034Z",
+      "agentId": "ux",
+      "title": "设计最高权限锁定态、失败反馈与前置配置分步引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:20.351Z",
+      "agentId": "ux",
+      "title": "设计最高权限锁定态、失败反馈与前置配置分步引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:20.354Z",
+      "agentId": "ux",
+      "title": "设计最高权限锁定态、失败反馈与前置配置分步引导",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-15T20:20:20.357Z",
+      "agentId": "ux",
+      "title": "设计最高权限锁定态、失败反馈与前置配置分步引导",
+      "status": "review",
+      "message": "等待验收",
+      "source": "project"
+    }
+  ]
+}

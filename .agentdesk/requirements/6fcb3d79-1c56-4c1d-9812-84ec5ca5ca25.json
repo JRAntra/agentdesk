@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "6fcb3d79-1c56-4c1d-9812-84ec5ca5ca25",
+  "section": "requirements",
+  "updatedAt": "2026-12-16T05:03:42.774Z",
+  "data": [
+    {
+      "version": 1,
+      "locked": true,
+      "base": "",
+      "acceptanceCount": 3
+    }
+  ]
+}
