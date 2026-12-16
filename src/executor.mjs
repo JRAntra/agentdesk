@@ -266,8 +266,10 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const context = [], anchors = new Map(), skipped = [], requestLimit = config.requestTokens ?? limits.requestTokens;
   const contextSize = () => context.reduce((s, f) => s + f.path.length + f.text.length, 0);
   const remember = (path, text) => { const f = context.find((f) => f.path === path); if (f) f.text = text; else context.push({ path, text }); };
-  let focus = focusTerms(job.title, job.description), shown = [], feedback, rejected, materialAsks = 0;
-  const requested = new Set();
+  // Material the developer asked for is kept in the flow, so a resumed run does not pay to ask again.
+  const asked = flow.data().requested ?? { files: [], terms: [] };
+  let focus = [...asked.terms, ...focusTerms(job.title, job.description)], shown = [], feedback, rejected, materialAsks = 0;
+  const requested = new Set(asked.files);
   // Files the developer asked for by name get six times the allowance: it cannot name code it has not seen.
   const show = (f, base, terms) => {
     const cap = requested.has(f.path) ? base * 6 : base;
@@ -346,6 +348,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     const problem = await read(path);
     if (problem) skipped.push(path.slice(0, 240) + "（" + problem + "）");
   }
+  for (const path of requested) if (!context.some((f) => f.path === path)) await read(path);
   progress("定案需要的文件已读取 · 上下文 " + context.length + " 个文件，约 " + Math.round(contextSize() / 1000) + " 千字符" + (skipped.length ? " · 未读取 " + skipped.join("、") : ""));
   const created = new Set(previous?.changedFiles ?? []);
   for (const file of created) {
@@ -482,6 +485,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
         .filter((t) => !files.some((f) => f.includes(t)) && !/^(the|and|for|with|only|must|where|after|that|this|from|existing|definition|call|signature|render|modified|verify|maps|values|task|card|board|snapshot|refresh)$/i.test(t))))].slice(0, 20);
       for (const f of context) if (files.includes(f.path) || terms.some((t) => f.text.includes(t))) requested.add(f.path);
       focus = [...new Set([...terms, ...focus])].slice(0, 60);
+      flow.update({ requested: { files: [...requested], terms: [...new Set([...terms, ...asked.terms])].slice(0, 40) } });
       progress("开发成员请求补充材料：" + need.slice(0, 8).join("、") + "，已补充并重新派工（不计修复轮）");
       return develop(round);
     }

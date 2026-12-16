@@ -4,7 +4,7 @@ import { tx } from "./db.mjs";
 import * as bridge from "./bridge.mjs";
 
 export const defaults = Object.freeze({
-  featureTokens: 600000, projectTokens: 0, bugTokens: 150000, agentTokens: 400000, requestTokens: 120000, maxCalls: 60, maxMinutes: 90,
+  featureTokens: 600000, projectTokens: 0, bugTokens: 150000, agentTokens: 500000, requestTokens: 120000, maxCalls: 60, maxMinutes: 90,
   maxRepairs: 5, maxBugFixes: 3, maxNoProgress: 2, maxDisputes: 2, maxArbitrations: 1, maxPostFix: 1, maxReviews: 2, maxApiRetries: 2,
   maxDesigns: 2, maxUSD: 0, usdPerMillion: 0, economy: 1,
 });
@@ -29,7 +29,11 @@ export function saveGovernance(db, p, config) {
 function configFor(db, p, path, size = "feature") {
   const localConfig = { ...defaults, ...JSON.parse(db.prepare("SELECT json FROM limits3 WHERE project=?").get(p)?.json ?? "{}") };
   const config = { ...localConfig };
-  if (Object.hasOwn(sizes, size)) config.featureTokens = Math.max(1, Math.floor((config.featureTokens * sizes[size]) / 100000));
+  if (Object.hasOwn(sizes, size)) {
+    config.featureTokens = Math.max(1, Math.floor((config.featureTokens * sizes[size]) / 100000));
+    // Larger sizes also give the developer more room: one member does most of the work of a complex feature.
+    if (sizes[size] > 100000) config.agentTokens = Math.floor((config.agentTokens * sizes[size]) / 100000);
+  }
   for (const [k, v] of Object.entries(path ? bridge.readLimits(path) : {}))
     if (Object.hasOwn(defaults, k) && k !== "usdPerMillion" && v > 0) tighten(config, k, v);
   return { config, localConfig };

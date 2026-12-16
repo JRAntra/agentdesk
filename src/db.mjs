@@ -42,7 +42,9 @@ export function connect() {
     if (version < 2) db.exec(raise("agentTokens", 80000, 400000) + raise("requestTokens", 60000, 120000) +
       raise("maxCalls", 25, 60) + raise("maxMinutes", 30, 90));
     // v3: a bug fix round re-sends the developer request, so 20,000 Token per bug stopped every repair.
-    if (version < 3) db.exec(raise("bugTokens", 20000, 150000) + "PRAGMA user_version=3");
+    if (version < 3) db.exec(raise("bugTokens", 20000, 150000));
+    // v4: a developer call carries about 100,000 tokens of code, so 400,000 per member allowed only four.
+    if (version < 4) db.exec(raise("agentTokens", 400000, 500000) + "PRAGMA user_version=4");
     db.exec("COMMIT");
   } catch (e) {
     db.close();
