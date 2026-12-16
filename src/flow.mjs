@@ -4,7 +4,7 @@ import { tx } from "./db.mjs";
 import * as bridge from "./bridge.mjs";
 
 export const defaults = Object.freeze({
-  featureTokens: 100000, projectTokens: 0, bugTokens: 20000, agentTokens: 80000, requestTokens: 60000, maxCalls: 25, maxMinutes: 30,
+  featureTokens: 600000, projectTokens: 0, bugTokens: 20000, agentTokens: 80000, requestTokens: 60000, maxCalls: 25, maxMinutes: 30,
   maxRepairs: 5, maxBugFixes: 3, maxNoProgress: 2, maxDisputes: 2, maxArbitrations: 1, maxPostFix: 1, maxReviews: 2, maxApiRetries: 2,
   maxDesigns: 2, maxUSD: 0, usdPerMillion: 0, economy: 1,
 });

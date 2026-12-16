@@ -33,7 +33,11 @@ export function connect() {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file());
   try {
-    db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + schema + "COMMIT");
+    db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + schema);
+    // v1: the default task budget rose from 100,000 to 600,000 Token; saved settings still on the old default follow it.
+    if (db.prepare("PRAGMA user_version").get().user_version < 1)
+      db.exec(`UPDATE limits3 SET json=json_set(json,'$.featureTokens',600000) WHERE json_extract(json,'$.featureTokens')=100000; PRAGMA user_version=1`);
+    db.exec("COMMIT");
   } catch (e) {
     db.close();
     throw e;
