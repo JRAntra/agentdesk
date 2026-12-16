@@ -368,8 +368,11 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const isTestFile = (p) => within(p, paths) &&
     (/(^|[./_-])(spec|tests?|__tests__|e2e|acceptance|verification|verify)([./_-]|$)/i.test(p) || entries.includes(p) || entries.includes("./" + p));
   const bullets = (v) => [].concat(v ?? []).map((x) => "- " + x).join("\n");
+  // The client's latest notes (from 补充后重试) reach every member: the locked ruling alone left a clarification unread.
+  const notes = bullets(strings(job.messages, 30, 1).slice(-3));
   const requirement = (r, extra = bullets(r?.dependencies ?? plan.dependencies)) =>
-    "## 定案\n" + plan.brief + "\n## 验收标准\n" + bullets(r?.acceptance ?? plan.acceptance) + (extra ? "\n## 依赖与限制\n" + extra : "");
+    "## 定案\n" + plan.brief + "\n## 验收标准\n" + bullets(r?.acceptance ?? plan.acceptance) + (extra ? "\n## 依赖与限制\n" + extra : "") +
+    (notes ? "\n## 客户补充（与定案冲突时以此为准）\n" + notes : "");
   const frozen = context.map((f) => f.path).filter(isTestFile);
   // Repairs see changed files and those the feedback names, excerpted around its terms.
   const developerText = (cap, spec) => {
