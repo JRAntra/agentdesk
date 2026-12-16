@@ -431,3 +431,5 @@ form label.permission{flex-direction:row;align-items:baseline;line-height:1.6}
 }
 .gov-meter{margin:12px 0}
 .gov-meter progress{display:block;width:100%;height:6px;margin-bottom:5px;accent-color:var(--accent)}
+.text-only{color:#9a4b00}
+.intake-note.text-only{background:#fff6e8;color:#8a4a00}

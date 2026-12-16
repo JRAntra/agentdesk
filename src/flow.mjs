@@ -95,7 +95,7 @@ export function checkpoint(db, p, id, status, reason) {
     if (f.level >= 2 && f.phase !== "DELIVERING") stop("流程未到交付阶段");
     if (f.level >= 2 && !f.delivery) stop("缺少实现证据");
     for (let n = 3; n <= Math.min(f.level, 5); n++) if (!proofs.slice(n - 3).includes(f.delivery)) stop(gaps[n - 3]);
-    f.delivery ||= "已分析";
+    f.delivery ||= "仅方案 · 未改代码";
     reason = "";
   }
   f.shipping ||= f.phase === "DELIVERING" && f.level >= 4;

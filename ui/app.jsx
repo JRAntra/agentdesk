@@ -373,7 +373,9 @@ const phaseOf = (p) => phases[p] || p || "未记录", needs = (f) => ["BLOCKED",
 const running = (f) => !f.shared && Object.hasOwn(phases, f.phase) && !needs(f) && !["COMPLETED", "CANCELLED", "AWAITING_ACCEPTANCE"].includes(f.phase);
 const ftitle = (f) => f.title || f.id, when = (v) => (v ? new Date(v).toLocaleString("zh-CN", { hour12: false }) : "—");
 const text = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2)), openBugs = (f) => (f.bugs || []).filter((b) => !["VERIFIED", "CLOSED"].includes(b.status));
-const labelOf = (f) => [f.shared && "共享记录", phaseOf(f.phase), f.delivery].filter(Boolean).join(" · ");
+// Runs below L2 never touch the repository; "已分析" is how older versions recorded them.
+const deliveryOf = (f) => (f.delivery === "已分析" ? "仅方案 · 未改代码" : f.delivery);
+const labelOf = (f) => [f.shared && "共享记录", phaseOf(f.phase), deliveryOf(f)].filter(Boolean).join(" · ");
 const phaseOwner = { DEVELOPING: "fullstack", FIXING: "fullstack", TESTING: "tester", REVIEW: "review", ARBITRATION: "arbitrator", DESIGN: "architect" };
 const amount = (rows) => (rows.length && rows.every((r) => Number.isFinite(r.cost)) ? "$" + sum(rows, "cost").toFixed(4) : "未知");
 const sizes = { feature: ["一般功能", 1], bug: ["简单 Bug", 0.2], ui: ["UI 组件", 0.6], api: ["API 功能", 0.8], complex: ["复杂功能", 2], design: ["架构设计", 0.6], refactor: ["等价重构", 1] };
@@ -519,17 +521,25 @@ function useDictation(insert, fail) {
   return { supported: !!Recognition, listening, interim, toggle, stop };
 }
 const quickAsks = ["汇报一下当前进度", "有哪些事项需要我决定？", "代码库目前实现了哪些功能？"];
-function Consent({ automation }) {
+// What a submission will actually do, so a text-only plan is never mistaken for an implementation.
+const submitLabel = (automation, checked) => {
+  const level = automation?.level || 0;
+  return !checked || !level || automation.paused ? "提交给 TL（仅出方案，不改代码）" : level < 2 ? "提交给 TL（只读代码，出方案）" : "提交给 TL 并执行 L" + level;
+};
+function Consent({ automation, checked: outer, onChange }) {
+  const [own, setOwn] = useState(false), checked = onChange ? outer : own;
+  onChange ||= setOwn;
   const level = automation?.level || 0, enabled = level > 0 && !automation.paused;
-  return <><label className="permission"><input type="checkbox" name="implement" disabled={!enabled} />全自动执行 · 本次启用项目自动化 L{level} {automation?.paused && "（已暂停）"}</label>
-    <p>{enabled ? "勾选后 TL 会拆分并派工，可" + rights(level) + "。将向模型发送以下文件，请确认已获授权，每次提交需单独勾选。" : "默认只生成文本分工与汇总，可在「账号与自动化」设置权限。"}</p>
+  return <><label className="permission"><input type="checkbox" name="implement" disabled={!enabled} checked={enabled && checked} onChange={(e) => onChange(e.target.checked)} />全自动执行 · 本次启用项目自动化 L{level} {automation?.paused && "（已暂停）"}</label>
+    <p>{enabled ? "勾选后 TL 会拆分并派工，可" + rights(level) + "。将向模型发送以下文件，请确认已获授权，每次提交需单独勾选。" : "默认只生成文本分工与汇总，可在「账号与自动化」设置权限。"}
+      {(!enabled || !checked || level < 2) && <b className="text-only"> 不勾选或低于 L2 时只产出文本方案，代码库不会有任何改动；要让成员改代码，请把项目自动化设为 L2 及以上并勾选本项。</b>}</p>
     {enabled && <p>{automation.files?.join("、") || "未指定上下文文件"}{level >= 2 && " · 可修改范围 " + automation.paths.join("、")}</p>}
     <p>需求标题、负责人和阶段可能通过 Git 共享，请只提交脱敏内容。调用模型会消耗额度。</p></>;
 }
 function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setMode, codeAccess }) {
   const lead = agents.find((a) => a.id === "tl") || { id: "tl", name: "Tech Leader" }, pm = { ...lead, name: "TL" };
   const [text, setText] = useState(""), [title, setTitle] = useState(""), [size, setSize] = useState("feature"), [requirement, setRequirement] = useState(uuid),
-    [problem, setProblem] = useState(""), [clearing, setClearing] = useState(false), thread = useRef(), box = useRef(), form = useRef();
+    [problem, setProblem] = useState(""), [clearing, setClearing] = useState(false), [implementOn, setImplementOn] = useState(false), thread = useRef(), box = useRef(), form = useRef();
   const enabled = (p.automation?.level || 0) > 0 && !p.automation.paused, leadReady = !!activeRoute(lead);
   const teamReady = leadReady && agents.some((a) => a.id !== "tl" && activeRoute(a)), waiting = chat.some((m) => m.state === "pending");
   const dictation = useDictation((s) => setText((o) => ((o && !/\s$/.test(o) ? o + " " : o) + s.trim()).slice(0, 4000)), setProblem);
@@ -549,9 +559,9 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
     dictation.stop(); setProblem("");
     if (!body && !title.trim()) return setProblem("请描述需求内容");
     const heading = (title.trim() || (first.length > 60 ? first.slice(0, 60) + "…" : first)).replace(/\s+/g, " ");
-    if (await run("submitRequirement", { id: requirement, chat: true, size, implement: enabled && !!form.current?.elements.implement?.checked, title: heading,
+    if (await run("submitRequirement", { id: requirement, chat: true, size, implement: enabled && implementOn, title: heading,
       description: title.trim() || first !== body ? body : "" })) {
-      setText(""); setTitle(""); setSize("feature"); setRequirement(uuid()); setMode("chat");
+      setText(""); setTitle(""); setSize("feature"); setRequirement(uuid()); setMode("chat"); setImplementOn(false);
     }
   }
   function keydown(e) {
@@ -600,8 +610,8 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
           aria-label={dictation.listening ? "停止语音输入" : "语音输入"} title={dictation.supported ? "语音输入（由浏览器的语音识别服务转写，发送前可修改）" : "当前浏览器不支持语音输入"} onClick={dictation.toggle}>
           {dictation.listening ? <MicOff /> : <Mic />}</button>{dictation.listening && <span className="chat-rec">正在录音</span>}
           <button className="btn primary" disabled={busy || (!text.trim() && !(requesting && title.trim())) || (requesting ? !teamReady : !leadReady || waiting)}>
-            {requesting ? <Sparkles /> : <Send />}{requesting ? "提交给 TL" : waiting ? "等待回复" : "发送"}</button></div></div>
-      {requesting && <div className="intake-note" key={policyKey(p.automation)}><Consent automation={p.automation} /></div>}
+            {requesting ? <Sparkles /> : <Send />}{requesting ? submitLabel(p.automation, implementOn) : waiting ? "等待回复" : "发送"}</button></div></div>
+      {requesting && <div className="intake-note" key={policyKey(p.automation)}><Consent automation={p.automation} checked={implementOn} onChange={setImplementOn} /></div>}
       {!(requesting ? teamReady : leadReady) && <button className="link" type="button" onClick={() => go(2)}>{requesting ? "请先配置 tl 和至少一位其他成员的派工模型" : "请先配置 TL 的派工模型"}<ArrowRight /></button>}
       {problem && <div role="alert">{problem}</div>}
       {!requesting && <p className="chat-privacy">对话只保存在本机。每次回复会把近期对话、工单摘要和代码库概况发送给 TL 的模型并消耗额度；开启「允许查阅代码」后还会发送相关代码片段。</p>}</form></div>;
@@ -715,7 +725,7 @@ function App() {
     const retry = root && !historyOnly && !current.executed && ["blocked", "failed"].includes(current.status), accept = root && !historyOnly && current.status === "review";
     const lead = agent("tl"), ok = ready(), parent = tasks.find((t) => t.id === current?.parentId);
     const children = (current?.children || []).map((id) => tasks.find((t) => t.id === id)).filter(Boolean);
-    const enabled = (p.automation?.level || 0) > 0 && !p.automation.paused;
+    const enabled = (p.automation?.level || 0) > 0 && !p.automation.paused, textOnly = root && (flowFor(current)?.level ?? 0) < 2;
     function submit(ev) {
       ev.preventDefault();
       const f = new FormData(ev.currentTarget);
@@ -740,6 +750,7 @@ function App() {
           <div className="desc intake-result">{current.result}</div></section>}
         {retry && <>{!current.result && <p className="desc">{current.events.at(-1)?.message}</p>}
           <label>{children.length ? "给负责人的汇总补充（已有分工不变）" : "回答或补充说明（可选）"}<textarea key={current.updatedAt} name="message" rows={3} maxLength={2000} placeholder="回答负责人的问题，或留空直接重试…" /></label></>}
+        {accept && textOnly && <p className="intake-note text-only">这是文本方案，代码库没有任何改动（本次未启用 L2 及以上的全自动执行）。确认只表示认可方案；要落地，请在「账号与自动化」把项目设为 L2 及以上，再提交需求并勾选「全自动执行」。</p>}
         {accept && <p>请核对交付。确认验收将更新工单状态，不会自动发布。</p>}</>}
       {(creating || retry) && <div className="intake-note"><div className="flex"><b className="ellipsis">{p.name} · TL</b>
         <span>{activeRoute(lead) ? lead.provider + " · " + lead.model + " · " + lead.effort : "未配置"}</span></div>
@@ -751,7 +762,7 @@ function App() {
       {current && <><h3>任务历程</h3>{timeline([...current.events].reverse(), "detail")}</>}
       {error && <div role="alert">{error}</div>}
       <footer><button type="button" className="btn" onClick={close}>{creating ? "取消" : "关闭"}</button>
-        {(creating || retry || accept) && <button className="btn primary" disabled={busy || (!accept && !ok)}>{accept ? "确认验收" : retry ? (current.status === "blocked" ? "回答并继续" : "重新提交") : "提交给 TL"}</button>}</footer>
+        {(creating || retry || accept) && <button className="btn primary" disabled={busy || (!accept && !ok)}>{accept ? (textOnly ? "确认方案" : "确认验收") : retry ? (current.status === "blocked" ? "回答并继续" : "重新提交") : "提交给 TL"}</button>}</footer>
     </form></Dialog>;
   }
   function dialog() {
