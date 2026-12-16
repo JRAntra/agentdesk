@@ -39,6 +39,17 @@ function failureLog(log) {
   return picked.length > 200 ? picked.slice(0, 700) + "\n⋯\n" + log.slice(-300) : log.slice(-1000);
 }
 
+// Counts and one line per test case from TAP output (node --test and most runners), so reviewers see what ran.
+export function testSummary(out) {
+  const lines = String(out ?? "").split("\n"), cases = [];
+  for (const l of lines) {
+    const m = /^(\s*)(not ok|ok) \d+ - (.+?)(?:\s+#\s*(SKIP|TODO).*)?$/i.exec(l);
+    if (m && !/^test\/.+\.m?[jt]s$/.test(m[3])) cases.push(m[1] + (m[2] === "ok" ? (m[4] ? "○ " : "✓ ") : "✗ ") + m[3].slice(0, 120));
+  }
+  const counts = ["tests", "pass", "fail", "skipped", "todo"].map((k) => lines.find((l) => new RegExp("^# " + k + " \\d+$").test(l.trim()))?.trim().slice(2))
+    .filter(Boolean);
+  return [counts.join(" · "), ...cases.slice(0, 80), cases.length > 80 ? "⋯ 其余 " + (cases.length - 80) + " 项" : ""].filter(Boolean).join("\n");
+}
 // One npm script in a throwaway container: no network, read-only root, tmpfs copy. Throws only if Docker is unusable.
 // On Linux the container runs as the owner of the private run copy (root included, still without capabilities).
 export async function testInDocker(cwd, test, signal, image = defaultImage) {
@@ -50,7 +61,7 @@ export async function testInDocker(cwd, test, signal, image = defaultImage) {
       "--memory=2g", "--cpus=2", "--pids-limit=256", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--tmpfs=/tmp:rw,exec,nosuid,size=256m",
       "--tmpfs=/work:rw,exec,nosuid,size=1g,mode=1777", "--env", "HOME=/tmp", "--mount", "type=bind,src=" + cwd + ",dst=/source,readonly",
       "--entrypoint", "/bin/sh", image, "-c", script, "test", test], { env: env(), timeout: 180000, signal, maxBuffer: 4_000_000 });
-    return { ok: true, log: testLog(out.stdout, out.stderr, 1600) };
+    return { ok: true, log: testLog(out.stdout, out.stderr, 1600), summary: testSummary(out.stdout) };
   } catch (e) {
     if (e.killed || signal?.aborted || typeof e.code !== "number") await exec("docker", ["rm", "-f", name], { env: env(), timeout: 10000 }).catch(() => {});
     signal?.throwIfAborted();
@@ -257,8 +268,12 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const remember = (path, text) => { const f = context.find((f) => f.path === path); if (f) f.text = text; else context.push({ path, text }); };
   let focus = focusTerms(job.title, job.description), shown = [], feedback, rejected, materialAsks = 0;
   const requested = new Set();
-  const show = (f, cap, terms) => f.text.length <= cap ? { path: f.path, content: f.text }
-    : { path: f.path, content: excerptFile(f.text, [...terms, ...(anchors.get(f.path) ?? [])], cap), excerpt: true };
+  // Files the developer asked for by name get six times the allowance: it cannot name code it has not seen.
+  const show = (f, base, terms) => {
+    const cap = requested.has(f.path) ? base * 6 : base;
+    return f.text.length <= cap ? { path: f.path, content: f.text }
+      : { path: f.path, content: excerptFile(f.text, [...terms, ...(anchors.get(f.path) ?? [])], cap), excerpt: true };
+  };
   const estimate = (text, role) => estimateTokens(text) + 600 + outputReserve(role);
   // The largest per-file allowance that fits the target.
   function fit(build, role, target = Math.floor(requestLimit * 0.9)) {
@@ -441,7 +456,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     }
   };
   const gates = () => (flow.data().gates ?? []).filter((g) => g.name !== "implementation")
-    .map((g) => (g.pass ? "通过 " : "未通过 ") + g.name + "：" + String(g.evidence ?? "").slice(0, 200)).join("\n");
+    .map((g) => (g.pass ? "通过 " : "未通过 ") + g.name + "：" + String(g.evidence ?? "").slice(0, g.name.startsWith("npm:") ? 3000 : 200)).join("\n");
   // One round: edits, tests, tester, review and TL. Returns the report, or nothing after a retry.
   async function develop(round) {
     guard();
@@ -513,7 +528,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
         const pkg = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")), mapped = files.find((p) => pkg.scripts?.[script] === "node " + p);
         testEvidence += " · exit 0 · " + (mapped ? "verified mapping to node " + mapped : "script body withheld");
       }
-      stageGate(logKey, true, testEvidence + (tested.log ? "\n" + testLog(tested.log, "", 1600) : ""));
+      stageGate(logKey, true, testEvidence + (tested.summary ? "\n" + tested.summary : tested.log ? "\n" + testLog(tested.log, "", 1600) : ""));
       progress("容器测试通过 · " + testEvidence);
     }
     guard();
