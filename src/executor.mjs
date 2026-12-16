@@ -337,26 +337,32 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const extraScripts = ["build", "typecheck", "type-check", "test:acceptance", "test:regression"].filter((s) => typeof scripts?.[s] === "string");
   const testScripts = level < 3 ? [] : [...new Set([policy.test, ...extraScripts])];
   const requiredGates = ["implementation", ...testScripts.map((s) => "npm:" + s), ...(level >= 3 ? ["tester"] : []), "review", "tl"];
-  const entries = Object.values(scripts ?? {}).flatMap((s) => String(s).split(/[\s'"]+/));
+  // Only what the gates execute is frozen (the scripts and their pre/post hooks), not every file some script starts.
+  const gated = testScripts.flatMap((s) => ["pre" + s, s, "post" + s]);
+  const entries = gated.filter((s) => typeof scripts?.[s] === "string").flatMap((s) => scripts[s].split(/[\s'"]+/));
   const isTestFile = (p) => within(p, paths) &&
     (/(^|[./_-])(spec|tests?|__tests__|e2e|acceptance|verification|verify)([./_-]|$)/i.test(p) || entries.includes(p) || entries.includes("./" + p));
   const bullets = (v) => [].concat(v ?? []).map((x) => "- " + x).join("\n");
   const requirement = (r, extra = bullets(r?.dependencies ?? plan.dependencies)) =>
     "## 定案\n" + plan.brief + "\n## 验收标准\n" + bullets(r?.acceptance ?? plan.acceptance) + (extra ? "\n## 依赖与限制\n" + extra : "");
+  const frozen = context.map((f) => f.path).filter(isTestFile);
   // Repairs see changed files and those the feedback names, excerpted around its terms.
   const developerText = (cap, spec) => {
     let open = context, terms = focus;
-    if (feedback) {
+    // Until something has been written, every round needs all the material: narrowing to the files a feedback
+    // names once left only a file the ruling forbade, and the developer could not change anything.
+    if (feedback && created.size) {
       terms = [...codeTerms(feedback), ...focus.slice(0, 12)];
       open = context.filter((f) => created.has(f.path) || feedback.includes(f.path.split("/").at(-1)));
-      if (!open.length) open = context;
-    }
+      if (!open.some((f) => created.has(f.path))) open = context;
+    } else if (feedback) terms = [...codeTerms(feedback), ...focus];
     shown = open.map((f) => show(f, cap, terms));
     const hidden = context.filter((f) => !open.includes(f)).map((f) => f.path);
     return [requirement(spec), "## 授权路径\n" + paths.join("、"), "## 文件\n" + blocks(shown),
       hidden.length ? "## 本轮未展开（不可修改）\n" + hidden.join("、") : "", skipped.length ? "## 未读取\n" + skipped.join("、") : "",
       created.size ? "## 已改文件（上方为改后内容）\n" + [...created].join("、") : "", feedback ? "## 反馈\n" + feedback : "",
-      "## 约束\n禁止修改已有验收测试或配置，只修改业务实现；新增独立单测可用新文件。"].filter(Boolean).join("\n");
+      "## 约束\n禁止修改已有验收测试或配置，只修改业务实现；新增独立单测可用新文件。" +
+        (frozen.length ? "\n以下文件由测试流程执行，只读：" + frozen.join("、") : "")].filter(Boolean).join("\n");
   };
   // A development round plus verification must fit the budget, or stop before spending.
   const { featureTokens: budget, agentTokens } = config, { tokens = 0 } = flow.data(), perAgent = agentTokens * 0.95;
@@ -449,7 +455,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
       written = await writeChanges(cwd, paths, shown.map((f) => f.path), proposed, created, new Set(shown.filter((f) => f.excerpt).map((f) => f.path)));
     } catch (e) {
       if (!(e instanceof ChangeRejected)) throw e;
-      return retry("以下变更没有写入，请修正后只重新给出这些变更：\n" + e.message, "rules");
+      return retry("本轮修改全部没有写入（任一条不合规，整轮作废）。请重新给出本轮完整的全部修改，并修正以下问题：\n" + e.message, "rules");
     }
     for (const path of written) {
       remember(path, await readFile(join(cwd, path), "utf8"));

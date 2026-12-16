@@ -40,7 +40,9 @@ export function connect() {
     const raise = (key, from, to) => `UPDATE limits3 SET json=json_set(json,'$.${key}',${to}) WHERE json_extract(json,'$.${key}')=${from};`;
     if (version < 1) db.exec(raise("featureTokens", 100000, 600000));
     if (version < 2) db.exec(raise("agentTokens", 80000, 400000) + raise("requestTokens", 60000, 120000) +
-      raise("maxCalls", 25, 60) + raise("maxMinutes", 30, 90) + "PRAGMA user_version=2");
+      raise("maxCalls", 25, 60) + raise("maxMinutes", 30, 90));
+    // v3: a bug fix round re-sends the developer request, so 20,000 Token per bug stopped every repair.
+    if (version < 3) db.exec(raise("bugTokens", 20000, 150000) + "PRAGMA user_version=3");
     db.exec("COMMIT");
   } catch (e) {
     db.close();

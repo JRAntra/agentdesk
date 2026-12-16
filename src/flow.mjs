@@ -4,7 +4,7 @@ import { tx } from "./db.mjs";
 import * as bridge from "./bridge.mjs";
 
 export const defaults = Object.freeze({
-  featureTokens: 600000, projectTokens: 0, bugTokens: 20000, agentTokens: 400000, requestTokens: 120000, maxCalls: 60, maxMinutes: 90,
+  featureTokens: 600000, projectTokens: 0, bugTokens: 150000, agentTokens: 400000, requestTokens: 120000, maxCalls: 60, maxMinutes: 90,
   maxRepairs: 5, maxBugFixes: 3, maxNoProgress: 2, maxDisputes: 2, maxArbitrations: 1, maxPostFix: 1, maxReviews: 2, maxApiRetries: 2,
   maxDesigns: 2, maxUSD: 0, usdPerMillion: 0, economy: 1,
 });
@@ -153,8 +153,8 @@ export function reserveBudget(path, job, feature, role, route, prompt) {
       : spent + amount > c.featureTokens * 0.95
         ? "需求预算不足：本次约 " + fmt(amount) + " Token，已用 " + fmt(spent) + " / 上限 " + fmt(c.featureTokens) + " Token（预留 5% 收尾）"
       : c.projectTokens && total + amount > c.projectTokens * 0.95 ? "项目预算不足"
-      : agent + amount > c.agentTokens ? "成员预算不足"
-      : bug && perBug + amount > c.bugTokens ? "缺陷预算不足"
+      : agent + amount > c.agentTokens ? "成员预算不足：" + role + " 本次约 " + fmt(amount) + " Token，已用 " + fmt(agent) + " / 上限 " + fmt(c.agentTokens) + " Token"
+      : bug && perBug + amount > c.bugTokens ? "缺陷预算不足：修复 " + bug + " 本次约 " + fmt(amount) + " Token，已用 " + fmt(perBug) + " / 单个缺陷上限 " + fmt(c.bugTokens) + " Token"
       : c.maxUSD && (!cost || cost + usd > c.maxUSD * 0.95) ? "费用预算不足或未配置费率"
       : ratio >= 0.8 && role === "content" ? "预算紧张，已停止可选任务" : "";
     if (!deny) db.prepare("INSERT INTO ledger3 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
