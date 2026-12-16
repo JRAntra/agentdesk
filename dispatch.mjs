@@ -1,3 +1,4 @@
+import {reserveBudget,settleUsage} from './governance.mjs';
 import { defaultAgents } from "./roles.mjs";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -118,6 +119,7 @@ function failure(output) {
     return "model_unavailable";
   if (/quota|rate.limit|resource_exhausted|usage.limit/i.test(raw))
     return "quota";
+  if (/ECONNRESET|ETIMEDOUT|HTTP 50[234]\b/i.test(raw)) return "transient";
   return "provider_error";
 }
 
@@ -255,6 +257,7 @@ export async function delegate(
     return { ...meta, error };
   };
   if (active >= 3) return fail("busy");
+  let reservation, actual;
   active++;
   try {
     await event("running", "已开始独立派工。", {
@@ -347,13 +350,14 @@ export async function delegate(
               });
             }
           : undefined;
+      reservation=reserveBudget(projectPath,automation?.job,automation?.feature??meta.id,role,route,prompt);
       const output = await run(
         provider,
         args,
         cwd,
         input,
         signal,
-        timeout,
+        Math.min(timeout,Math.max(1,reservation.deadline-Date.now())),
         noteOutput,
         route.account
       );
@@ -408,6 +412,7 @@ export async function delegate(
       } catch {
         return fail("invalid_response");
       }
+      actual=reportedTokens(json.usage??json.stats);
       const answer = provider === "claude" ? json.result : json.response;
       if (
         json.is_error ||
@@ -458,10 +463,11 @@ export async function delegate(
       };
     });
   } catch (error) {
+    if(error.publicReason)return {...meta,error:"budget",reason:error.publicReason};
     if (signal?.aborted) return fail("cancelled");
     return fail(error.code === "ENOENT" ? "cli_not_found" : "execution_failed");
   } finally {
-    active--;
+    active--;settleUsage(reservation,actual);
   }
 }
 if (

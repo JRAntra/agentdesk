@@ -598,7 +598,7 @@ export async function advise(project, level, goal, ask = delegate) {
       task: instruction,
       context: JSON.stringify(brief(level, facts, steps, goal)),
       expectedProvider: route.provider,
-      expectedAccount: route.provider === "claude" ? (route.account ?? "default") : undefined,
+      expectedAccount: route.account ?? "default",
     },
     undefined,
     { id: randomUUID(), record() {} }

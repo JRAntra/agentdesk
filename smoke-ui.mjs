@@ -155,11 +155,13 @@ try {
   await page.locator(".library nav").getByText("项目使用说明", { exact: true }).click();
   await shot("AgentDesk-project-hub");
   await click("Agent 团队");
-  assert.equal(await page.locator(".person .effort-badge").count(), 7);
+  assert.equal(await page.locator(".person .effort-badge").count(), 10);
   const person = (id) => page.locator(`.person[data-agent-id="${id}"]`);
   for (const [name, ids] of [
     ["决策层", ["tl", "architect"]],
-    ["执行层", ["fullstack", "ux", "review", "content", "refactor"]],
+    ["执行层", ["fullstack", "ux", "content", "refactor"]],
+    ["独立质量保障层",["tester","review"]],
+    ["按需启用",["arbitrator","summarizer"]],
   ]) {
     const layer = page
       .locator(".team-group")
@@ -443,7 +445,7 @@ try {
   await click("Sample");
   await page.getByRole("heading", { name: "Sample" }).waitFor();
   await page.setViewportSize({ width: 1300, height: 850 });
-  await click("PM 对话");
+  await click("TL 对话");
   await click("汇报一下当前进度");
   await page.getByText("目前有一项需求待验收。", { exact: true }).waitFor();
   await page.getByRole("button", { name: /填入需求表单/ }).click();
@@ -474,6 +476,26 @@ try {
     1
   );
   assert.equal(implementationRequested, true);
+  await click("执行治理");
+  await page.locator(".governance").waitFor();
+  await click("缺陷登记");
+  await click("决策中心");
+  await click("成本与用量");
+  await page.getByLabel("用量分组").selectOption("account");
+  await click("治理设置");
+  const calls = await input("maxCalls").inputValue();
+  await input("maxCalls").fill("10");
+  await click("保存治理设置");
+  await page.getByRole("button",{name:"保存治理设置"}).and(page.locator(":disabled")).waitFor();
+  assert.equal(await input("maxCalls").inputValue(),"10");
+  await page.locator("main").evaluate((e) => e.scrollTop = 0);
+  await shot("AgentDesk-governance");
+  await input("maxCalls").fill(calls);
+  await click("保存治理设置");
+  await page.getByRole("button",{name:"保存治理设置"}).and(page.locator(":disabled")).waitFor();
+  await click("执行记录");
+  await page.locator(".gov-line summary").first().click();
+  await shot("AgentDesk-flow");
   // 添加项目 from a remote repository.
   await click("添加项目");
   await page.getByRole("tab", { name: "远端仓库" }).click();

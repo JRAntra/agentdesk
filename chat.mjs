@@ -123,12 +123,12 @@ export function sendChat(db, project, payload) {
   if (identify(project.path) !== project.id) throw new Error("项目路径已改变");
   const routes = routesFor(project.path);
   if (!Object.hasOwn(routes, "tl") || routes.tl.error)
-    throw new Error("请先在「Agent 团队」配置技术负责人的派工模型，PM 对话使用同一模型");
+    throw new Error("请先在「Agent 团队」配置技术负责人的派工模型，TL 对话使用同一模型");
   const waiting = db
     .prepare("SELECT * FROM chats WHERE project=? AND state='pending'")
     .all(project.id);
   if (waiting.some((row) => fresh(row)))
-    throw new Error("PM 正在回复，请稍候");
+    throw new Error("TL 正在回复，请稍候");
   for (const row of waiting)
     db.prepare(
       "UPDATE chats SET state='failed',text=? WHERE project=? AND id=?"
@@ -229,7 +229,7 @@ const errors = {
 
 export function instruction(code, looked) {
   return [
-    "AGENTDESK_CHAT 你是本项目的项目经理（PM），正在与客户（项目负责人）实时对话。",
+    "AGENTDESK_CHAT 你是本项目的技术负责人（TL），正在与客户（项目负责人）实时对话。",
     "参考材料中 history 是此前的对话（role 为 user 是客户，tl 是你），question 是客户最新的消息，tasks 是项目工单与需求的真实状态，codebase 是代码库概况：分支、最近提交、已跟踪文件列表和未提交改动。",
     "综合工单和代码库回答：进度和决定以 tasks 为准，实现现状以代码为准，两者不一致时明确指出。只依据材料作答，没有依据就如实说明，不要编造，不要声称已经修改代码、测试或发布。",
     code
@@ -440,17 +440,17 @@ export async function askLead(project, payload, signal, task) {
     project.path,
     {
       role: "tl",
-      title: "PM 对话",
-      brief: "项目经理（PM）。结合工单状态与代码库现状回答客户问题、汇报进度。不得派工、修改代码或执行操作。",
+      title: "TL 对话",
+      brief: "技术负责人（TL）。结合工单状态与代码库现状回答客户问题、汇报进度。不得派工、修改代码或执行操作。",
       task,
       context: JSON.stringify(payload),
       expectedProvider: route.provider,
       expectedAccount:
-        route.provider === "claude" ? (route.account ?? "default") : undefined,
+        route.account ?? "default",
     },
     signal,
     // Chat turns are not tickets. Keep stage telemetry out of the board.
-    { id: randomUUID(), record() {} }
+    { id: randomUUID(),feature:project.turn, record() {} }
   );
 }
 
@@ -466,10 +466,11 @@ export async function respond(projectId, id, ask = askLead) {
       .get(projectId);
     if (!project || identify(project.path) !== projectId)
       return finishChat(projectId, id, { error: "项目路径已改变，请检查项目设置" });
+    project.turn=id;
     const { tasks } = await apply("snapshot", { projectId });
     const history = db
       .prepare(
-        "SELECT role,kind,text,ref FROM (SELECT rowid AS n,* FROM chats WHERE project=? AND at<? AND state='done' ORDER BY at DESC, n DESC LIMIT 13) ORDER BY at, n"
+        "SELECT role,kind,text,ref FROM (SELECT rowid AS n,* FROM chats WHERE project=? AND at<? AND state='done' ORDER BY at DESC, n DESC LIMIT 4) ORDER BY at, n"
       )
       .all(projectId, row.at)
       .map((m) => ({

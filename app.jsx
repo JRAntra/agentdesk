@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import {
   CircleDashed,
   Layers3,
+  Gauge,
   LayoutDashboard,
   SquareKanban,
   Users,
@@ -48,6 +49,7 @@ import {
   MicOff,
   Send,
 } from "lucide-react";
+import {Governance, GovStatus, FlowTag, FlowDetail, governanceDaily, SizePicker} from "./Governance.jsx";
 import "./app.css";
 
 const pages = [
@@ -60,7 +62,8 @@ const pages = [
   ["接入指南", Plug],
   ["账号与自动化", SlidersHorizontal],
   ["项目资料", FolderOpen],
-  ["PM 对话", MessagesSquare],
+  ["TL 对话", MessagesSquare],
+  ["执行治理", Gauge],
 ];
 const states = {
   todo: "待处理",
@@ -627,9 +630,13 @@ const historicalNames = new Map([
 function teamGroups(agents) {
   const decision = [],
     execution = [],
+    quality = [],
+    special = [],
     custom = [];
   for (const member of agents) {
     if (["tl", "architect"].includes(member.id)) decision.push(member);
+    else if (["tester","review"].includes(member.id)) quality.push(member);
+    else if (["arbitrator","summarizer"].includes(member.id)) special.push(member);
     else if (defaultAgents.some((a) => a.id === member.id)) execution.push(member);
     else custom.push(member);
   }
@@ -640,6 +647,8 @@ function teamGroups(agents) {
       decision,
     ],
     ["执行层", "按定案执行，仅向 TL 回传交付、证据和阻塞事项。", execution],
+    ["独立质量保障层","按锁定的验收条件验证功能与代码质量，提交可复核证据。",quality],
+    ["按需启用","仅在需要仲裁或压缩上下文时参与。",special],
     ["自定义成员", "", custom],
   ].filter(([, , members]) => members.length);
 }
@@ -870,7 +879,7 @@ function setupSteps(level, draft, agents) {
     {
       min: 2,
       title: "配置全栈与独立审查成员",
-      body: "在「Agent 团队」中为「全栈」和「独立审查与测试」选择提供商、账号和模型并保存。L2 起由全栈修改、独审复核。",
+      body: "在「Agent 团队」为全栈、独立审查和测试成员设置模型。全栈负责实施，测试与独立审查负责验证。",
       ok: !!(member("fullstack") && member("review")),
     },
     {
@@ -1367,6 +1376,7 @@ const Automation = React.memo(
           权限逐级累加，选择后需填写对应配置并保存才会生效。每次提需求仍需单独勾选。L6
           生产发布始终由人工操作。
         </p>
+        {level>=3 && <p>隔离容器会执行指定测试及仓库已声明的 build、typecheck、type-check、test:acceptance 和 test:regression 脚本。全部通过后才可交付。</p>}
         {assisting ? (
           <SetupAssistant
             projectId={projectId}
@@ -1717,11 +1727,12 @@ const quickAsks = ["汇报一下当前进度", "有哪些事项需要我决定�
 
 function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setMode, codeAccess }) {
   const lead = agents.find((a) => a.id === "tl") || { id: "tl", name: "Tech Leader" };
-  // The PM answers with the Tech Leader's model. Requirements still go to the Tech Leader.
-  const pm = { ...lead, name: "PM" };
+  // The TL answers with the Tech Leader's model. Requirements still go to the Tech Leader.
+  const pm = { ...lead, name: "TL" };
   const [text, setText] = useState(""),
     [title, setTitle] = useState(""),
     [implement, setImplement] = useState(false),
+    [size,setSize]=useState("feature"),
     [requirement, setRequirement] = useState(requirementId),
     [problem, setProblem] = useState(""),
     [clearing, setClearing] = useState(false);
@@ -1778,12 +1789,14 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
     if (await run("submitRequirement", {
       id: requirement,
       chat: true,
+      size,
       implement: enabled && implement,
       title: heading,
       description: title.trim() || firstLine !== body ? body : "",
     })) {
       setText("");
       setTitle("");
+      setSize("feature");
       setImplement(false);
       setRequirement(requirementId());
       setMode("chat");
@@ -1905,7 +1918,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
         <div className="flex">
           <Avatar agent={pm} />
           <div>
-            <b>PM · 项目经理</b>
+            <b>TL · 技术负责人</b>
             <small>
               {leadReady
                 ? lead.provider + " · " + (entryFor(lead)?.model || lead.model) + " · 使用技术负责人的模型"
@@ -1915,7 +1928,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
         </div>
         <label
           className="code-access"
-          title="开启后，PM 回答时可以读取已提交的代码文件内容并发送给模型。会自动跳过含密钥等敏感信息的文件。关闭时只发送文件列表和提交记录。"
+          title="开启后，TL 回答时可以读取已提交的代码文件内容并发送给模型。会自动跳过含密钥等敏感信息的文件。关闭时只发送文件列表和提交记录。"
         >
           <input
             type="checkbox"
@@ -1942,13 +1955,13 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
         ) : (
           <div className="chat-welcome">
             <MessagesSquare />
-            <h2>和 PM 对话</h2>
+            <h2>和 TL 对话</h2>
             <p>
-              PM 结合工单和代码库回答问题：进度、实现现状、某个功能在哪里实现。需要团队动手时切换到「提需求」，Tech Leader 会自动拆分、派工并在这里回报进度。
+              TL 结合工单和代码库回答问题：进度、实现现状、某个功能在哪里实现。需要团队动手时切换到「提需求」，Tech Leader 会自动拆分、派工并在这里回报进度。
             </p>
             {!codeAccess && (
               <p className="muted">
-                当前 PM 只能看到文件列表和提交记录。勾选右上角「允许查阅代码」后，PM 可以读取相关代码再回答。
+                当前 TL 只能看到文件列表和提交记录。勾选右上角「允许查阅代码」后，TL 可以读取相关代码再回答。
               </p>
             )}
             <div className="chat-asks">
@@ -1995,11 +2008,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
               </button>
             ))}
           </div>
-          <small>
-            {requesting
-              ? "⌘/Ctrl + Enter 提交"
-              : "Enter 发送 · Shift + Enter 换行"}
-          </small>
+          {requesting?<SizePicker value={size} onChange={e=>setSize(e.target.value)}/>:<small>Enter 发送 · Shift + Enter 换行</small>}
         </div>
         {requesting && (
           <input
@@ -2102,7 +2111,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
         {problem && <div role="alert">{problem}</div>}
         {!requesting && (
           <p className="chat-privacy">
-            对话只保存在本机，不写入 .agentdesk/。每次回复会把近期对话、工单摘要和代码库概况发送给 PM 使用的模型并消耗额度；开启「允许查阅代码」后还会发送相关代码片段。
+            对话只保存在本机，不写入 .agentdesk/。每次回复会把近期对话、工单摘要和代码库概况发送给 TL 使用的模型并消耗额度；开启「允许查阅代码」后还会发送相关代码片段。
           </p>
         )}
       </form>
@@ -2146,9 +2155,12 @@ function App() {
     };
   const [profiles, setProfiles] = useState([]);
   useEffect(() => {
-    if (page === 2)
+    if (page === 2 || page === 10)
       window.desk("listAccounts", {}).then(setProfiles, () => setProfiles([]));
-  }, [page]);
+  }, [page,p?.id]);
+  const flows=p?.governance?.flows||[];
+  const flowMap=new Map(flows.map(f=>[f.id,f]));
+  const flowFor=t=>flowMap.get(t?.parentId||t?.id);
   function teamCard(a) {
     const cli = entryFor(a)?.cli;
     const account = a.account || "default";
@@ -2192,6 +2204,7 @@ function App() {
             )}
           </div>
           <p>{a.description}</p>
+          {p.governance?.config&&<small>每项需求最多 {p.governance.config.agentTokens?.toLocaleString()} Token · 全员共用 {p.governance.config.maxCalls} 次调用</small>}
         </button>
         <button className="personline" onClick={() => go(1, "", a.id)}>
           {tasks.filter((t) => t.agentId === a.id).length} 项任务　·　
@@ -2356,10 +2369,12 @@ function App() {
         .map((e) => [e.task.id, e])
     ).values(),
   ].reverse();
+  const dailyFlows=governanceDaily(flows.filter(f=>f.updatedAt&&day(f.updatedAt)===date));
   const report = () =>
     [
       p.name + " · 项目日报  " + date,
       "有更新的任务 " + daily.length + " 项",
+      ...dailyFlows,
       ...["blocked", "failed", "review", "done", "running", "todo"].flatMap((s) => {
         const rows = daily.filter((e) => e.status === s);
         return rows.length
@@ -2386,6 +2401,7 @@ function App() {
           <button key={t.id} className="row" onClick={() => show(t)}>
             <span className="ellipsis" title={t.title}>
               {t.title}
+              {!compact&&<FlowTag flow={flowFor(t)} agent={agent}/>}
             </span>
             <span className="owner">
               <Avatar
@@ -2577,6 +2593,7 @@ function App() {
         if (!title) return setError("请填写需求标题");
         run("submitRequirement", {
           id: item.id,
+          size: form.get("size"),
           implement: enabled && form.has("implement"),
           title,
           description: form.get("description").trim(),
@@ -2607,6 +2624,7 @@ function App() {
                   placeholder="例如，为项目日报增加按成员筛选"
                 />
               </label>
+              <label>任务规模<SizePicker/></label>
               <label>
                 需求说明（可选）
                 <textarea
@@ -2636,6 +2654,7 @@ function App() {
                   复制任务 ID <Copy />
                 </button>
               </div>
+              <FlowDetail flow={flowFor(current)}/>
               {current.description && <p className="desc">{current.description}</p>}
               {historyOnly && (
                 <p className="intake-note">
@@ -3077,7 +3096,7 @@ function App() {
         {p && (
           <>
             <div className="sideTitle">工作区</div>
-            {[0, 9, 1, 2, 3, 4, 8].map(nav)}
+            {[0, 9, 1, 2, 10, 3, 4, 8].map(nav)}
             <div className="spacer" />
             {[7, 6, 5].map(nav)}
           </>
@@ -3189,7 +3208,8 @@ function App() {
                           "了解自动派工和外部工具接入。",
                           "管理本机各平台账号和当前项目的自动化权限。",
                           "在 .agentdesk/ 中查看使用指南、项目进度和工单记录。",
-                          "和 PM 交流问题、了解进度和代码现状，随时提交全自动化需求。",
+                          "和 TL 交流问题、了解进度和代码现状，随时提交需求。",
+                          "追踪本项目的执行阶段、质量证据、决策与模型用量。",
                         ][page]
                       }
                     </p>
@@ -3218,6 +3238,7 @@ function App() {
                     <TriangleAlert /> {p.bridge.warning}
                   </div>
                 )}
+                {page === 10 && <Governance data={p.governance} agent={agent} profiles={profiles} tasks={tasks} run={run} show={show} busy={busy}/>}
                 {page === 9 && (
                   <Chat
                     project={p}
@@ -3258,6 +3279,7 @@ function App() {
                       </small>
                       <ChevronRight />
                     </button>
+                    <GovStatus data={p.governance} onOpen={()=>go(10)}/>
                     <div className="metrics">
                       {[
                         ["todo", "待处理", CircleDashed],
@@ -3396,6 +3418,7 @@ function App() {
                         onChange={(e) => setDate(e.target.value || today())}
                       />
                     </div>
+                    {dailyFlows.length>0&&<div className="gov-detail"><b>执行与风险</b>{dailyFlows.map((line,i)=><p key={i}>{line}</p>)}</div>}
                     {daily.length ? (
                       ["blocked", "failed", "review", "done", "running", "todo"].map(
                         (s) => {
@@ -3417,7 +3440,7 @@ function App() {
                         }
                       )
                     ) : (
-                      <Empty>当天没有记录</Empty>
+                      !dailyFlows.length&&<Empty>当天没有记录</Empty>
                     )}
                   </div>
                 )}

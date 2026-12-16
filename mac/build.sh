@@ -22,7 +22,7 @@ for asset in index.html app.js app.css; do
         exit 1
     fi
 done
-modules=(store.mjs roles.mjs events.mjs effort.mjs catalog.mjs routes.mjs dispatch.mjs desktop.mjs queue.mjs worker.mjs policy.mjs delivery.mjs accounts.mjs login.mjs executor.mjs bridge.mjs privacy.mjs mcp.mjs bridge-cli.mjs chat.mjs setup.mjs repos.mjs)
+modules=(governance.mjs quality.mjs store.mjs roles.mjs events.mjs effort.mjs catalog.mjs routes.mjs dispatch.mjs desktop.mjs queue.mjs worker.mjs policy.mjs delivery.mjs accounts.mjs login.mjs executor.mjs bridge.mjs privacy.mjs mcp.mjs bridge-cli.mjs chat.mjs setup.mjs repos.mjs)
 for module in "${modules[@]}"; do
     if [[ ! -f "$desk_dir/$module" ]]; then
         printf 'Missing store module: %s\n' "$desk_dir/$module" >&2
@@ -49,8 +49,8 @@ plutil -insert CFBundleDisplayName -string AgentDesk "$plist"
 plutil -insert CFBundleIdentifier -string com.jrantra.agentdesk "$plist"
 plutil -insert CFBundleExecutable -string AgentDesk "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
-plutil -insert CFBundleVersion -string 9 "$plist"
-plutil -insert CFBundleShortVersionString -string 2.2.1 "$plist"
+plutil -insert CFBundleVersion -string 10 "$plist"
+plutil -insert CFBundleShortVersionString -string 3.0 "$plist"
 plutil -insert LSMinimumSystemVersion -string 11.0 "$plist"
 plutil -insert NSHighResolutionCapable -bool YES "$plist"
 plutil -insert NSMicrophoneUsageDescription -string "Dictate messages to the project Tech Leader." "$plist"

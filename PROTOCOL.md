@@ -1,4 +1,4 @@
-# AgentDesk Project Bridge · v1
+# AgentDesk Project Bridge · v2
 
 Every participating Git repository uses one .agentdesk directory at its root. Subprojects can have separate repositories. UTF-8, JSON and ordinary Markdown are the interchange formats. Opening a project never runs instructions from its files.
 
@@ -14,8 +14,8 @@ Every participating Git repository uses one .agentdesk directory at its root. Su
 
 | 文件 | 协议 |
 |---|---|
-| .agentdesk/project.json | schemaVersion 固定为 1，id 为稳定项目标识，name 为显示名称，description 为项目说明。可选 documentRoots 是已有 docs/ 下的 Markdown 文件或目录列表，项目相对路径 |
-| .agentdesk/team.json | schemaVersion 为 1，roles 数组。每项 id、name、description，id 不可重复。禁止写入供应商登录、密钥和自动化设置 |
+| .agentdesk/project.json | schemaVersion 为 2，兼容 1，id 为稳定项目标识，name 为显示名称，description 为项目说明。可选 documentRoots 是已有 docs/ 下的 Markdown 文件或目录列表，项目相对路径 |
+| .agentdesk/team.json | schemaVersion 为 2，兼容 1，roles 数组。每项 id、name、description，id 不可重复。禁止写入供应商登录、密钥和自动化设置 |
 | .agentdesk/docs/guide.md | 项目用途、开发启动、测试、交付、权限限制 |
 | .agentdesk/docs/progress.md | 里程碑、最新证据、已知问题、下一步。手工维护。实际任务事件自动写入 tickets/ |
 | .agentdesk/docs/agent-tasks.md | 角色接单、交付、验收与交接规则 |
@@ -25,11 +25,11 @@ Every participating Git repository uses one .agentdesk directory at its root. Su
 例子
 
 ```json
-{"schemaVersion":1,"id":"demo","name":"Demo","description":"Example project","documentRoots":["docs/guide.md","docs/tickets"]}
+{"schemaVersion":2,"id":"demo","name":"Demo","description":"Example project","documentRoots":["docs/guide.md","docs/tickets"]}
 ```
 
 ```json
-{"schemaVersion":1,"roles":[{"id":"tl","name":"负责人","description":"管理目标和交付"}]}
+{"schemaVersion":2,"roles":[{"id":"tl","name":"负责人","description":"管理目标和交付"}]}
 ```
 
 ```json
@@ -66,3 +66,27 @@ Every participating Git repository uses one .agentdesk directory at its root. Su
 | agentdesk_delegate | 需明确授权，按本机路线执行隔离的文本委派。使用当前 expectedProvider 和适用的 expectedAccount，不接受仓库内的命令 |
 
 不要把数据库、账户目录、模型登录信息、API 密钥或绝对路径提交至 Git。敏感模式筛查不能替代提交前人工核对。提交前核对目标仓库的可见性。详见 [SECURITY.md](SECURITY.md)。
+
+## Bridge v2 · 治理与交接
+
+新项目使用 v2。旧项目可以继续读取和更新工单。v1 默认不写治理摘要。先确认其他开发者已升级，再在 AgentDesk 源码目录运行 `npm run bridge -- migrate /path/to/repo`。该命令保留项目身份、旧工单和手册。它会升级清单和团队，补齐治理目录和配置。运行 `npm run bridge -- validate /path/to/repo` 并查看 Git 差异后再提交。工单事件仍采用独立的 v1 格式。
+
+| 目录或文件 | 可共享资料 |
+|---|---|
+| governance.yaml | 项目资源上限，不设置执行权限 |
+| requirements/ | 需求版本、锁定标记、基线、验收项数量 |
+| bugs/ | 问题编号、指纹、类型、验证状态、修复和仲裁次数 |
+| decisions/ | 决策编号、相关问题、裁定和代码版本 |
+| checkpoints/ | 工单标题、阶段、交付类别、版本和修复次数 |
+
+每个目录按工单保存 `<id>.json`，含 schemaVersion 2、projectId、id、section、updatedAt 和 data。关联记录以工单 ID 为范围。只导出经过筛选的交接摘要，详细业务要求与正式决议仍应写入经审查的项目文档。共享摘要不包含完整测试输出、差异、账号、执行许可、模型回答和精确用量。导入的摘要只读，不可用来重放操作、恢复其他机器的任务或证明当前版本已经验收。多人协作时保持同一工单只有一个执行端。
+
+治理文件只接受平铺的 YAML 正数键值和注释，不支持脚本、别名、嵌套配置和重复键。默认全是注释。省略某项即沿用本机设置。可用键为 featureTokens、projectTokens、bugTokens、agentTokens、requestTokens、maxCalls、maxMinutes、maxRepairs、maxBugFixes、maxNoProgress、maxDisputes、maxArbitrations、maxPostFix、maxReviews、maxApiRetries、maxDesigns、maxUSD。只有 maxUSD 允许小数。本机和仓库同时有限额时使用更严格值。
+
+```yaml
+maxCalls: 18
+maxMinutes: 20
+maxRepairs: 3
+```
+
+标准团队迁移保留现有账号、模型与 Effort，独立测试为 tester，审查沿用 review，仲裁为 arbitrator，摘要为 summarizer。自定义同名角色不会被覆盖。空白和非标准团队应由本机维护者自行确认需要补充的角色。仓库仅存职责，派工配置和登录信息不写入团队文件。

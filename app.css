@@ -1910,3 +1910,74 @@ form label.permission {
   color: var(--muted);
   font-size: 12.5px;
 }
+
+/* Governance */
+.gov-tag {display:block;color:var(--accent);margin-top:3px}
+.gov-alert {color:#ad4f0c!important}
+.gov-summary {
+  margin-bottom:18px;
+  width:100%;
+  display:flex;
+  color:var(--accent);
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 20px;
+  padding:14px 20px;
+}
+.gov-summary > span{font-size:13px;color:#516078;}
+.gov-summary > svg:last-child{margin-left:auto}
+.gov-summary > b{margin-left:-12px}
+.gov-summary:hover{border-color:#b5c0f5}
+.governance{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.gov-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:22px 0;}
+.gov-stats > div{padding:0 24px;display:grid;gap:4px}
+.gov-stats > div+div{border-left:1px solid var(--line)}
+.gov-stats b{font-size:24px;letter-spacing:-.5px}
+.governance nav{display:flex;gap:12px 22px;flex-wrap:wrap;margin:21px 0 14px}
+.governance nav button{display:flex;gap:7px;align-items:center;font-size:13px;white-space:nowrap;padding:8px 1px;color:#516078;border-bottom:2px solid transparent}
+.governance nav button[aria-pressed=true]{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.governance nav button:hover{color:var(--accent)}
+.gov-line+.gov-line,.gov-decision+.gov-decision,.gov-line+h2{border-top:1px solid var(--line)}
+.gov-line+h2{padding-top:22px}
+.gov-blank+h2{margin-top:18px}
+.gov-line>summary{display:flex;gap:20px;align-items:center;justify-content:space-between;cursor:pointer;padding:17px 0;font-weight:550}
+.gov-line>summary::-webkit-details-marker{display:none}
+.gov-line>summary:hover{color:var(--accent)}
+.gov-line>summary::before{content:"";border:solid #8390b3;border-width:0 1.5px 1.5px 0;width:6px;height:6px;transform:rotate(-45deg);flex-shrink:0}
+.gov-line[open]>summary::before{transform:rotate(45deg)}
+.gov-line>summary b{font-size:12px;padding:4px 11px;color:var(--accent);border-radius:20px;background:var(--soft);text-align:center;max-width:45%}
+.gov-line>summary span{flex:1}
+.gov-line>summary small{display:block;margin-top:3px;font-weight:400}
+.gov-actions{display:flex;align-items:center;justify-content:flex-end;gap:14px;margin:16px 0;flex-wrap:wrap}
+.gov-decision{padding:16px 0}
+.gov-detail {font-size:13px;margin:10px 0;padding:16px 18px;overflow-wrap:anywhere;background:var(--soft);border-radius:10px}
+.gov-detail p,.gov-decision p{margin:4px 0;white-space:pre-wrap;line-height:1.6}
+.gov-proof{margin-top:9px;user-select:text}
+.gov-proof summary{cursor:pointer;color:#405385;font-size:13px}
+.gov-proof pre {max-height:240px;overflow:auto;white-space:pre-wrap;font:12px/1.7 ui-monospace,monospace;margin-top:8px;padding:12px;border-radius:8px;background:white;border:1px solid var(--line)}
+.gov-trace{margin:10px 0 0 5px;padding-left:15px;border-left:1px solid #c1cced}
+.gov-trace>div{position:relative;margin:10px 0}
+.gov-trace>div:before{content:"";position:absolute;left:-19px;top:6px;width:7px;height:7px;border-radius:50%;background:#7687d6}
+.gov-blank{display:grid;justify-items:center;gap:12px;color:#667590;font-size:13px;padding:46px 0}
+.gov-blank svg{width:30px;height:30px;stroke-width:1.5;color:#91a0cb}
+.gov-settings{display:grid;gap:20px}
+.gov-settings h3{margin-bottom:10px}
+.gov-settings section>div{display:grid;gap:12px 16px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.gov-settings input {width:100%;margin-top:5px;font-variant-numeric:tabular-nums}
+.gov-settings label {font-size:13px;color:#516078}
+.gov-settings section{padding-top:14px;border-top:1px solid var(--line)}
+.gov-settings .gov-actions{margin:0}
+.gov-usage > div{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 12% 22% 20%;text-align:right;gap:10px;padding:16px 0;font-size:13px}
+.gov-usage > div+div{border-top:1px solid var(--line)}
+.gov-usage > div>:first-child{text-align:left;}
+.gov-usage b{color:#687798;font-size:12px}
+.gov-usage progress{width:100%;height:5px;display:block;appearance:none;margin-top:7px;accent-color:var(--accent)}
+.gov-usage progress::-webkit-progress-bar{background:#edf1f8;border-radius:9px}
+.gov-usage progress::-webkit-progress-value{background:#6073e7;border-radius:9px}
+@media(max-width:1080px){
+ .gov-stats > div{padding:0 14px}
+ .gov-settings section>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .governance nav{gap:4px 12px}
+}
+.gov-meter{margin:12px 0}
+.gov-meter progress{display:block;width:100%;height:6px;margin-bottom:5px;accent-color:var(--accent)}

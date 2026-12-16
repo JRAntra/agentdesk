@@ -1,4 +1,4 @@
-# AgentDesk Bridge v1
+# AgentDesk Bridge v2
 
 提交本目录中的项目清单、角色、文档与工单。不要提交本机数据库、账号、令牌、执行授权、运行日志和模型原始输出。
 

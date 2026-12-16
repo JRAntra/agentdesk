@@ -60,7 +60,7 @@ test("portable AgentDesk projects", async (t) => {
       const projectId = project.id;
       const dir = join(a, ".agentdesk");
       const manifest = json(join(dir, "project.json"));
-      assert.equal(manifest.schemaVersion, 1);
+      assert.equal(manifest.schemaVersion, 2);
       assert.ok(manifest.id);
       assert.equal(manifest.name, "跨端项目");
       assert.equal(typeof manifest.description, "string");

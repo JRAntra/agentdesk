@@ -14,6 +14,7 @@ const actions = new Set([
   "readDocument",
   "updateProject",
   "saveAgent",
+  "saveGovernance","cancelFeature",
   "saveAutomation",
   "submitRequirement",
   "retryRequirement",

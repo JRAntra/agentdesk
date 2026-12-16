@@ -14,7 +14,14 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { authorize, validate, within, safePath } from "./policy.mjs";
-import { executeJob, writeChanges, sweepRuns, runsDir, ChangeRejected, testLog } from "./executor.mjs";
+import {
+  executeJob,
+  writeChanges,
+  sweepRuns,
+  runsDir,
+  ChangeRejected,
+  testLog,
+} from "./executor.mjs";
 import { existsSync, readdirSync } from "node:fs";
 
 const path = "src/demo.js";
@@ -64,9 +71,13 @@ test("permit requires independent roles and blocks stale or already started retr
   const saved = validate(policy, true);
   const prev = { revision: saved.revision, started: false };
   const db = {
-    prepare: sql => ({
+    prepare: (sql) => ({
       get: () =>
-        sql.includes("permits") ? prev : { policy: JSON.stringify(saved) },
+        sql.includes("flows3")
+          ? undefined
+          : sql.includes("permits")
+            ? prev
+            : { policy: JSON.stringify(saved) },
       run: () => assert.fail("unexpected permit"),
     }),
   };
@@ -75,9 +86,8 @@ test("permit requires independent roles and blocks stale or already started retr
     review: { provider: "codex" },
   };
   assert.throws(
-    () =>
-      authorize(db, "p", "job", true, { fullstack: routes.fullstack }, false),
-    /独立审查/
+    () => authorize(db, "p", "job", true, { fullstack: routes.fullstack }, false),
+    /独立审查/,
   );
   prev.started = true;
   assert.throws(() => authorize(db, "p", "job", true, routes, true), /已进入/);
@@ -116,7 +126,7 @@ function fixture(t) {
           GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_NOSYSTEM: "1",
         },
-      }
+      },
     );
   git("init", "-q", "-b", "main");
   writeFileSync(join(repo, path), "original\n");
@@ -136,12 +146,12 @@ function fixture(t) {
     policy: validate(policy, true),
     progress() {},
     guard() {},
-    stage: role => role,
+    stage: (role) => role,
     finishStage() {},
   };
 }
 
-test("refuses symlinks, hardlinks, and overwrites outside provided context before writing", async t => {
+test("refuses symlinks, hardlinks, and overwrites outside provided context before writing", async (t) => {
   const { repo } = fixture(t);
   symlinkSync("..", join(repo, "src/alias"));
   linkSync(join(repo, path), join(repo, "src/hard"));
@@ -155,20 +165,14 @@ test("refuses symlinks, hardlinks, and overwrites outside provided context befor
     "src2/demo",
   ]) {
     await assert.rejects(
-      writeChanges(
-        repo,
-        ["src"],
-        [path],
-        [{ path: file, content: "bad" }],
-        new Set()
-      ),
-      /链接|覆盖|授权/
+      writeChanges(repo, ["src"], [path], [{ path: file, content: "bad" }], new Set()),
+      /链接|覆盖|授权/,
     );
   }
   assert.equal(readFileSync(join(repo, path), "utf8"), "uncommitted\n");
 });
 
-test("read-only analysis reads committed files and rejects a committed symlink", async t => {
+test("read-only analysis reads committed files and rejects a committed symlink", async (t) => {
   const options = fixture(t);
   options.policy.level = 1;
   options.ask = async (id, role, title, prompt, { context }) => {
@@ -181,7 +185,7 @@ test("read-only analysis reads committed files and rejects a committed symlink",
   await assert.rejects(executeJob(options), /常规上下文/);
 });
 
-test("isolated clone repairs failed tests before independent review and TL approval", async t => {
+test("isolated clone repairs failed tests before independent review and TL approval", async (t) => {
   const options = fixture(t);
   const roles = [],
     tested = [];
@@ -193,7 +197,8 @@ test("isolated clone repairs failed tests before independent review and TL appro
       return JSON.stringify({ approved: true, summary: "accepted" });
     }
     if (role === "fullstack") {
-      if (tested.length) assert.match(data.feedback, /未通过[\s\S]*AssertionError: expected fixed/);
+      if (tested.length)
+        assert.match(data.feedback, /未通过[\s\S]*AssertionError: expected fixed/);
       return JSON.stringify({
         files: [{ path, content: tested.length ? "fixed" : "broken" }],
       });
@@ -209,7 +214,9 @@ test("isolated clone repairs failed tests before independent review and TL appro
       assert.notEqual(cwd, options.repo);
       assert.equal(script, "test:unit");
       tested.push(readFileSync(join(cwd, path), "utf8"));
-      return tested.length === 2 ? { ok: true, log: "" } : { ok: false, log: "AssertionError: expected fixed" };
+      return tested.length === 2
+        ? { ok: true, log: "" }
+        : { ok: false, log: "AssertionError: expected fixed" };
     },
     deliver: () => assert.fail("no remote delivery"),
   });
@@ -222,7 +229,7 @@ test("isolated clone repairs failed tests before independent review and TL appro
   assert.equal(readFileSync(join(options.repo, path), "utf8"), "uncommitted\n");
 });
 
-test("revocation during generation stops before test and review", async t => {
+test("revocation during generation stops before test and review", async (t) => {
   const options = fixture(t);
   let revoked = false;
   options.guard = () => {
@@ -238,22 +245,26 @@ test("revocation during generation stops before test and review", async t => {
       test: () => assert.fail("must not test"),
       deliver: () => assert.fail("must not deliver"),
     }),
-    /revoked/
+    /revoked/,
   );
   // A stopped run leaves no copy behind.
   assert.deepEqual(readdirSync(runsDir()), []);
 });
 
-test("an L4 delivery removes its copy once the branch is pushed", async t => {
+test("an L4 delivery removes its copy once the branch is pushed", async (t) => {
   const options = fixture(t);
   options.policy.level = 4;
   options.policy.repo = "acme/shop";
   options.policy.base = "main";
-  execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/shop.git"], { cwd: options.repo });
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/shop.git"], {
+    cwd: options.repo,
+  });
   let delivered;
   options.ask = async (id, role, title, prompt, data) => {
     if (role === "tl")
-      return JSON.stringify(data.patch ? { approved: true, summary: "accepted" } : { brief: "change file" });
+      return JSON.stringify(
+        data.patch ? { approved: true, summary: "accepted" } : { brief: "change file" },
+      );
     if (role === "fullstack") return JSON.stringify({ files: [{ path, content: "fixed" }] });
     return JSON.stringify({ pass: true, evidence: "review passed" });
   };
@@ -272,16 +283,17 @@ test("an L4 delivery removes its copy once the branch is pushed", async t => {
   assert.deepEqual(readdirSync(runsDir()), []);
 });
 
-test("the sweep keeps referenced copies and waits for running jobs", async t => {
+test("the sweep keeps referenced copies and waits for running jobs", async (t) => {
   fixture(t);
-  for (const name of ["job-aaa", "job-bbb", "notes"]) mkdirSync(join(runsDir(), name), { recursive: true });
+  for (const name of ["job-aaa", "job-bbb", "notes"])
+    mkdirSync(join(runsDir(), name), { recursive: true });
   const kept = "隔离副本 " + join(runsDir(), "job-aaa") + "\n分支 agentdesk/x";
   assert.deepEqual(await sweepRuns([kept], true), []);
   assert.deepEqual(await sweepRuns([kept, null], false), ["job-bbb"]);
   assert.deepEqual(readdirSync(runsDir()).sort(), ["job-aaa", "notes"]);
 });
 
-test("edits replace exact text and every problem is reported by file before writing", async t => {
+test("edits replace exact text and every problem is reported by file before writing", async (t) => {
   const { repo } = fixture(t);
   const big = "header\n" + "x".repeat(30000) + "\nfunction a() {}\nfunction b() {}\n";
   writeFileSync(join(repo, "src/big.js"), big);
@@ -295,10 +307,13 @@ test("edits replace exact text and every problem is reported by file before writ
       { path: "src/big.js", old: "function b() {}", new: "function b() { return 2; }" },
       { path: "src/new.js", content: "export const n = 1;\n" },
     ],
-    created
+    created,
   );
   assert.deepEqual(written.sort(), ["src/big.js", "src/new.js"]);
-  assert.match(readFileSync(join(repo, "src/big.js"), "utf8"), /a\(\) \{ return 1; \}\nfunction b\(\) \{ return 2; \}/);
+  assert.match(
+    readFileSync(join(repo, "src/big.js"), "utf8"),
+    /a\(\) \{ return 1; \}\nfunction b\(\) \{ return 2; \}/,
+  );
   const before = readFileSync(join(repo, "src/big.js"), "utf8");
   const error = await writeChanges(
     repo,
@@ -312,8 +327,8 @@ test("edits replace exact text and every problem is reported by file before writ
       { path: "src/other.js", old: "a", new: "b" },
       { path: "src/new.js", old: "n = 1", new: "n = 2" },
     ],
-    created
-  ).catch(e => e);
+    created,
+  ).catch((e) => e);
   assert.ok(error instanceof ChangeRejected);
   const lines = error.message.split("\n");
   assert.equal(lines.length, 5);
@@ -327,9 +342,13 @@ test("edits replace exact text and every problem is reported by file before writ
   assert.equal(readFileSync(join(repo, "src/new.js"), "utf8"), "export const n = 1;\n");
 });
 
-test("the TL picks files to read and rejected changes go back to the developer", async t => {
+test("the TL picks files to read and rejected changes go back to the developer", async (t) => {
   const options = fixture(t);
-  const git = (...a) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@localhost", ...a], { cwd: options.repo, stdio: "ignore" });
+  const git = (...a) =>
+    execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@localhost", ...a], {
+      cwd: options.repo,
+      stdio: "ignore",
+    });
   writeFileSync(join(options.repo, "src/extra.js"), "export const limit = 1;\n");
   writeFileSync(join(options.repo, "outside.js"), "nope\n");
   git("add", "-A");
@@ -338,32 +357,48 @@ test("the TL picks files to read and rejected changes go back to the developer",
   options.ask = async (id, role, title, prompt, data) => {
     if (role === "tl") {
       if (!data.patch) {
-        assert.deepEqual(data.tree.map(f => f.path).sort(), ["src/demo.js", "src/extra.js"]);
-        return JSON.stringify({ brief: "raise the limit", files: ["src/extra.js", "outside.js"] });
+        assert.deepEqual(data.tree.map((f) => f.path).sort(), ["src/demo.js", "src/extra.js"]);
+        return JSON.stringify({
+          brief: "raise the limit",
+          files: ["src/extra.js", "outside.js"],
+        });
       }
       return JSON.stringify({ approved: true, summary: "accepted" });
     }
     if (role === "fullstack") {
       seen.push(data);
       if (seen.length === 1) {
-        assert.deepEqual(data.context.map(f => f.path), ["src/demo.js", "src/extra.js"]);
+        assert.deepEqual(
+          data.context.map((f) => f.path),
+          ["src/demo.js", "src/extra.js"],
+        );
         assert.deepEqual(data.skipped, [{ path: "outside.js", reason: "不在授权范围内" }]);
-        return JSON.stringify({ edits: [{ path: "src/extra.js", old: "limit = 3", new: "limit = 2" }] });
+        return JSON.stringify({
+          edits: [{ path: "src/extra.js", old: "limit = 3", new: "limit = 2" }],
+        });
       }
       assert.match(data.feedback, /src\/extra\.js：找不到 old 原文/);
-      return JSON.stringify({ edits: [{ path: "src/extra.js", old: "limit = 1", new: "limit = 2" }] });
+      return JSON.stringify({
+        edits: [{ path: "src/extra.js", old: "limit = 1", new: "limit = 2" }],
+      });
     }
-    assert.deepEqual(data.changed.map(f => f.path), ["src/extra.js"]);
+    assert.deepEqual(
+      data.changed.map((f) => f.path),
+      ["src/extra.js"],
+    );
     return JSON.stringify({ pass: true, evidence: "review passed" });
   };
-  const report = await executeJob(options, { test: async () => true, deliver: () => assert.fail("no delivery") });
+  const report = await executeJob(options, {
+    test: async () => true,
+    deliver: () => assert.fail("no delivery"),
+  });
   assert.match(report, /accepted/);
   assert.equal(seen.length, 2);
   const copy = /隔离副本 (\S+)/.exec(report)[1];
   assert.equal(readFileSync(join(copy, "src/extra.js"), "utf8"), "export const limit = 2;\n");
 });
 
-test("a change that keeps breaking the rules stops with the file and reason", async t => {
+test("a change that keeps breaking the rules stops with the file and reason", async (t) => {
   const options = fixture(t);
   options.ask = async (id, role) =>
     role === "tl"
@@ -371,11 +406,11 @@ test("a change that keeps breaking the rules stops with the file and reason", as
       : JSON.stringify({ files: [{ path: "test/app.test.js", content: "x" }] });
   await assert.rejects(
     executeJob(options, { test: async () => true, deliver: () => assert.fail("no delivery") }),
-    /变更多次不符合要求.*test\/app\.test\.js：不在授权范围内/s
+    /变更多次不符合要求.*test\/app\.test\.js：不在授权范围内/s,
   );
 });
 
-test("review comments, TL rejections and bad replies go back to the developer", async t => {
+test("review comments, TL rejections and bad replies go back to the developer", async (t) => {
   const options = fixture(t);
   const feedback = [];
   let reviews = 0,
@@ -396,10 +431,15 @@ test("review comments, TL rejections and bad replies go back to the developer", 
     if (!data.patch) return JSON.stringify({ brief: "change file" });
     verdicts++;
     return JSON.stringify(
-      verdicts === 1 ? { approved: false, summary: "没有满足验收条件 2" } : { approved: true, summary: "accepted" }
+      verdicts === 1
+        ? { approved: false, summary: "没有满足验收条件 2" }
+        : { approved: true, summary: "accepted" },
     );
   };
-  const report = await executeJob(options, { test: async () => ({ ok: true, log: "" }), deliver: () => assert.fail() });
+  const report = await executeJob(options, {
+    test: async () => ({ ok: true, log: "" }),
+    deliver: () => assert.fail(),
+  });
   assert.match(report, /accepted/);
   assert.equal(feedback[0], undefined);
   assert.match(feedback[1], /不是有效的 JSON/);
@@ -408,7 +448,7 @@ test("review comments, TL rejections and bad replies go back to the developer", 
   assert.equal(feedback.length, 4);
 });
 
-test("a run out of rounds names the last problem", async t => {
+test("a run out of rounds names the last problem", async (t) => {
   const options = fixture(t);
   let rounds = 0;
   options.ask = async (id, role, title, prompt, data) => {
@@ -418,17 +458,195 @@ test("a run out of rounds names the last problem", async t => {
   };
   await assert.rejects(
     executeJob(options, {
-      test: async () => ({ ok: false, log: "TypeError: x is undefined\n    at sum (src/demo.js:1:9)" }),
+      test: async () => ({
+        ok: false,
+        log: "TypeError: x is undefined\n    at sum (src/demo.js:1:9)",
+      }),
       deliver: () => assert.fail(),
     }),
-    /已自动修复 5 轮仍未通过[\s\S]*TypeError: x is undefined/
+    /已自动修复 5 轮仍未通过[\s\S]*TypeError: x is undefined/,
   );
   assert.equal(rounds, 6);
 });
 
 test("test logs keep the tail and hide secret-looking lines", () => {
-  const log = testLog("\x1b[31mFAIL\x1b[0m src/a.test.js\napi_key=abcdefghijkl\n", "x".repeat(20) + "\nError: boom", 60);
+  const log = testLog(
+    "\x1b[31mFAIL\x1b[0m src/a.test.js\napi_key=abcdefghijkl\n",
+    "x".repeat(20) + "\nError: boom",
+    60,
+  );
   assert.match(log, /Error: boom$/);
   assert.doesNotMatch(log, /abcdefghijkl|\x1b/);
   assert.match(testLog("FAIL a\napi_key=abcdefghijkl"), /^FAIL a\n\[已隐去疑似敏感信息的一行\]$/);
+});
+
+import { DatabaseSync } from "node:sqlite";
+import { verifyWorkspace } from "./executor.mjs";
+import {
+  initGovernance,
+  activate,
+  planFeature,
+  getFlow,
+  checkpoint,
+  resumeTask,
+} from "./governance.mjs";
+import { validateCompletion, bugFingerprint } from "./quality.mjs";
+
+function governed(t) {
+  const opts = fixture(t);
+  const { job, policy } = opts;
+  Object.assign(job, {
+    governance: true,
+    projectId: "demo",
+    token: "lease",
+    revision: policy.revision,
+  });
+  mkdirSync(process.env.AGENT_DESK_HOME, { recursive: true });
+  const db = new DatabaseSync(join(process.env.AGENT_DESK_HOME, "desk.sqlite"));
+  initGovernance(db);
+  db.exec("CREATE TABLE requirements(project,id,token,state,deadline)");
+  db.prepare("INSERT INTO requirements VALUES (?,?,?,?,?)").run(
+    job.projectId,
+    job.id,
+    job.token,
+    "running",
+    Date.now() + 180000,
+  );
+  const proj = { id: job.projectId, path: job.path };
+  planFeature(db, proj, job.id, job.title, "feature", policy.level);
+  const start = () => activate(db, proj.id, job.id, proj.path, job.title);
+  start();
+  db.close();
+  const roles = [];
+  let n = 0;
+  opts.ask = async (id, role, title, prompt, data) => {
+    roles.push(role);
+    if (role === "tl")
+      return JSON.stringify(
+        data.patch
+          ? { approved: true, summary: "accepted" }
+          : { brief: "fix original", acceptance: ["matches"] },
+      );
+    if (role === "arbitrator")
+      return JSON.stringify({ decision: "FIX_REQUIRED", reason: "one more" });
+    if (role === "fullstack")
+      return JSON.stringify({ files: [{ path, content: "fixed " + ++n }] });
+    return JSON.stringify({ pass: true, evidence: "confirmed", suggestions: ["optional"] });
+  };
+  return {
+    opts,
+    roles,
+    flow: getFlow(job),
+    resume() {
+      const next = new DatabaseSync(join(process.env.AGENT_DESK_HOME, "desk.sqlite"));
+      try {
+        checkpoint(next, proj.id, job.id, "failed", "interrupted");
+        resumeTask(next, proj, job.id);
+        activate(next, proj.id, job.id, proj.path, job.title);
+      } finally {
+        next.close();
+      }
+    },
+  };
+}
+
+test("governed testing, review, non-blocking feedback and acceptance are pinned to the final tree", async (t) => {
+  const { opts, roles, flow } = governed(t);
+  let n = 0;
+  await executeJob(opts, { test: async () => ++n > 1 });
+  assert.deepEqual(roles, ["tl", "fullstack", "fullstack", "tester", "review", "tl"]);
+  const data = flow.data();
+  assert.equal(data.repairs, 1);
+  assert.equal(data.bugs[0].status, "VERIFIED");
+  assert.equal(data.delivery, "已验证");
+  assert.equal(data.backlog[0].title, "optional");
+  assert.equal(data.requirements[0].locked, true);
+  assert.throws(() => validateCompletion(data, data.requiredGates, "other"));
+  assert.throws(() =>
+    validateCompletion({ ...data, gates: [] }, data.requiredGates, data.codeVersion),
+  );
+  assert.equal(verifyWorkspace(data), true);
+  writeFileSync(join(data.workspace, path), "drift");
+  assert.throws(() => verifyWorkspace(data), /变更/);
+});
+
+test("reworded reports merge, repeated failures arbitrate once then stop with the copy", async (t) => {
+  const { opts, roles, flow } = governed(t);
+  const f = { kind: "test", testId: "accept", component: "ui" };
+  assert.equal(
+    bugFingerprint({ ...f, evidence: "AssertionError: 10" }),
+    bugFingerprint({ ...f, evidence: "unexpected AssertionError: 11" }),
+  );
+  let n = 0;
+  await assert.rejects(
+    executeJob(opts, { test: async () => ({ ok: false, log: "AssertionError: " + ++n }) }),
+    /仲裁后/,
+  );
+  const data = flow.data();
+  assert.equal(roles.filter((r) => r === "arbitrator").length, 1);
+  assert.equal(data.decisions[0].decision, "FIX_REQUIRED");
+  assert.equal(data.bugs.length, 1);
+  assert.equal(data.repairs, 3);
+  assert.equal(data.bugs[0].status, "OPEN");
+  assert.ok(existsSync(data.workspace));
+  assert.equal(data.delivery, "");
+});
+
+test("explicit checkpoint resume preserves the original locked scope, counters and workspace", async (t) => {
+  const { opts, roles, flow, resume } = governed(t);
+  let n = 0;
+  await assert.rejects(
+    executeJob(opts, {
+      test: async () => {
+        if (++n === 1) return false;
+        throw Error("interrupted");
+      },
+    }),
+    /interrupted/,
+  );
+  const before = flow.data();
+  resume();
+  await executeJob(opts, { test: async () => true });
+  const data = flow.data();
+  assert.equal(data.workspace, before.workspace);
+  assert.deepEqual(data.requirements, before.requirements);
+  assert.equal(data.repairs, before.repairs);
+  assert.equal(roles.filter((r) => r === "tl").length, 2);
+  assert.equal(data.delivery, "已验证");
+});
+
+test("a passing test on a changed workspace never permits final validation", async (t) => {
+  const { opts, flow } = governed(t);
+  await assert.rejects(
+    executeJob(opts, {
+      test: async (cwd) => {
+        writeFileSync(join(cwd, path), "changed after test");
+        return true;
+      },
+    }),
+    /变更/,
+  );
+  assert.equal(flow.data().delivery, "");
+});
+
+test("failed GitHub delivery never claims a PR and keeps the exact commit for inspection", async (t) => {
+  const { opts, flow } = governed(t);
+  Object.assign(opts.policy, { level: 4, base: "main", repo: "acme/shop" });
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/shop.git"], {
+    cwd: opts.repo,
+  });
+  await assert.rejects(
+    executeJob(opts, {
+      cloneFrom: opts.repo,
+      test: async () => true,
+      deliver: async () => {
+        throw Error("network");
+      },
+    }),
+    /交付中断/,
+  );
+  const data = flow.data();
+  assert.ok(data.sha);
+  assert.equal(data.delivery, "");
+  assert.ok(existsSync(data.workspace));
 });

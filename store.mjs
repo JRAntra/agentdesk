@@ -1,3 +1,8 @@
+import {initGovernance,saveGovernance,snapshotGovernance,accept,readFlow,syncFlow} from './governance.mjs';
+import {cancelFeature} from './queue.mjs';
+import {upgradeV3} from './roles.mjs';
+import {validateCompletion} from './quality.mjs';
+import {verifyWorkspace} from './executor.mjs';
 import {
   initialize,
   readDocument,
@@ -95,6 +100,7 @@ function addProject(db, { name, path, projectId, template = "default" }) {
       ...r,
     }));
   }
+  roles=upgradeV3(roles);
   db.prepare("INSERT INTO projectLinks VALUES(?,?)").run(id, meta.id);
   db.prepare("INSERT INTO projects VALUES(?,?,?,?)").run(
     id,
@@ -110,12 +116,14 @@ export function connect() {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(home, "desk.sqlite"));
   try {
-    db.exec(`PRAGMA busy_timeout=3000;
+    db.exec(`PRAGMA busy_timeout=5000;
+      PRAGMA journal_mode=WAL;
       BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT,path TEXT UNIQUE,agents TEXT);
       CREATE TABLE IF NOT EXISTS projectLinks(project TEXT PRIMARY KEY,bridgeId TEXT);
       CREATE TABLE IF NOT EXISTS changes(project TEXT, task TEXT, data TEXT);
       CREATE INDEX IF NOT EXISTS by_project ON changes(project);`);
+    initGovernance(db);
     initQueue(db);
     initChat(db);
     let root;
@@ -162,6 +170,11 @@ export function connect() {
           current.id
         );
       }
+    }
+    db.exec("CREATE TABLE IF NOT EXISTS roster_migrations(project TEXT, version INTEGER, PRIMARY KEY(project,version))");
+    for(const row of db.prepare("SELECT id,agents FROM projects").all()){
+      if(db.prepare("INSERT OR IGNORE INTO roster_migrations VALUES(?,4)").run(row.id).changes)
+        db.prepare("UPDATE projects SET agents=? WHERE id=?").run(JSON.stringify(upgradeV3(JSON.parse(row.agents))),row.id);
     }
     db.exec("COMMIT");
     database = db;
@@ -460,6 +473,8 @@ function execute(db, action, payload, dispatch) {
       if (link) editProject(link.path, { name: selected.name });
       db.prepare("UPDATE projects SET name=? WHERE id=?").run(selected.name, projectId);
       break;
+    case "saveGovernance":saveGovernance(db,projectId,payload.config);break;
+    case "cancelFeature":cancelFeature(db,projectId,payload.taskId);break;
     case "saveAutomation": {
       const policy = validate(payload.automation, payload.confirmed);
       if (policy.image && !policy.image.startsWith("agentdesk-test/" + projectId + ":"))
@@ -583,7 +598,17 @@ function execute(db, action, payload, dispatch) {
         message: editing ? field(payload.message, 16000, false) : "创建任务",
         kind: "manual",
       };
+      if(old?.isRequirement){
+        const f=readFlow(db,projectId,old.id);
+        if(f?.level>=2){
+          if(!f.codeVersion||!f.requiredGates?.length||f.bugs.some(b=>b.status!=="VERIFIED"))throw Error("缺少验证证据或仍有阻塞项");
+          validateCompletion(f,f.requiredGates,f.codeVersion);
+          if(f.level<4) verifyWorkspace(f);
+        }
+        accept(db,projectId,old.id);
+      }
       saveRow(row, old);
+      if (old?.isRequirement) syncFlow(db,projectId,old.id);
       if (old?.isRequirement) {
         for (const child of tasks.filter(
           (t) => t.parentId === old.id && t.status === "review"
@@ -612,7 +637,7 @@ function execute(db, action, payload, dispatch) {
   }
   return {
     projects,
-    project: { ...selected, agents, bridge, automation: policyFor(db, projectId) },
+    project: { ...selected, agents, bridge, governance:snapshotGovernance(db,selected,!!link), automation: policyFor(db, projectId) },
     tasks,
     chat: chatFor(db, projectId),
     codeAccess: codeAccess(db, projectId),
@@ -675,7 +700,7 @@ export async function apply(action, payload = {}, { kick, chat } = {}) {
     return addAccount({ provider: payload.provider, label: payload.label });
   if (action === "loginAccount")
     return loginAccount(payload.account, payload.provider);
-  if (action === "pending") {
+  if (action === "pending" || action === "projectContext") {
     field(payload.projectId, 20);
     let reader;
     try {
@@ -687,7 +712,7 @@ export async function apply(action, payload = {}, { kick, chat } = {}) {
     }
     try {
       reader.exec("PRAGMA busy_timeout=3000; BEGIN");
-      return execute(reader, action, payload);
+      return execute(reader, action === "projectContext" ? "snapshot" : action, payload);
     } finally {
       reader.close();
     }
@@ -733,7 +758,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
 export function sweepJobCopies() {
   const rows = connect().prepare("SELECT state,result FROM requirements").all();
   return sweepRuns(
-    rows.map((r) => r.result),
+    rows.map((r) => r.result).concat(connect().prepare("SELECT json FROM flows3").all().map(r=>JSON.parse(r.json).workspace).filter(Boolean)),
     rows.some((r) => r.state === "running")
   );
 }

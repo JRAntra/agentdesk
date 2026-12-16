@@ -21,7 +21,7 @@ import { defaultAgents, upgradeRoster } from "./roles.mjs";
 const intendedRoles = [
   ["fullstack", "Anthropic", "Claude Opus 5.5", "high"],
   ["refactor", "Anthropic", "Claude Opus 5.5", "high"],
-  ["review", "OpenAI", "GPT-6.3 Astra", "medium"],
+  ["review", "OpenAI", "GPT-6.3 Astra", "high"],
 ];
 
 const legacyAssignments = [
@@ -36,9 +36,7 @@ const invalidEfforts = [null, 1, false, {}, [], "High", " high", "custom"];
 const effortError = /effort/i;
 
 function assignment(agents, role) {
-  const { id, provider, model, effort } = agents.find(
-    agent => agent.id === role
-  );
+  const { id, provider, model, effort } = agents.find((agent) => agent.id === role);
   return [id, provider, model, effort];
 }
 
@@ -70,7 +68,7 @@ function isolatedDesk(t) {
     sample,
     other,
     store,
-    report: event => run("./events.mjs", event, "--project", sample),
+    report: (event) => run("./events.mjs", event, "--project", sample),
   };
 }
 
@@ -99,17 +97,20 @@ test("effort values are exact and optional values do not acquire a default", () 
   }
 });
 
-test("new Sample rosters use the requested model and effort per role", t => {
+test("new Sample rosters use the requested model and effort per role", (t) => {
   const { store } = isolatedDesk(t);
   const { result, error } = store("snapshot");
   assert.equal(error, undefined);
   for (const agents of [defaultAgents, result.project.agents]) {
-    assert.deepEqual(agents.map(agent => agent.id).sort(), [
+    assert.deepEqual(agents.map((agent) => agent.id).sort(), [
+      "arbitrator",
       "architect",
       "content",
       "fullstack",
       "refactor",
       "review",
+      "summarizer",
+      "tester",
       "tl",
       "ux",
     ]);
@@ -130,7 +131,7 @@ test("roster upgrades preserve edited model assignments and their effort", () =>
   assert.deepEqual(upgradeRoster([edited]), [edited]);
 });
 
-test("legacy Sample defaults migrate once while other projects and history remain intact", t => {
+test("legacy Sample defaults migrate once while other projects and history remain intact", (t) => {
   const { home, sample, other, store } = isolatedDesk(t);
   const sampleId = projectId(sample);
   const otherId = projectId(other);
@@ -180,9 +181,7 @@ test("legacy Sample defaults migrate once while other projects and history remai
       CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT, path TEXT UNIQUE, agents TEXT);
       CREATE TABLE changes(project TEXT, task TEXT, data TEXT);
     `);
-    const insertProject = db.prepare(
-      "INSERT INTO projects VALUES (?, ?, ?, ?)"
-    );
+    const insertProject = db.prepare("INSERT INTO projects VALUES (?, ?, ?, ?)");
     insertProject.run(
       sampleId,
       "Sample renamed",
@@ -207,15 +206,19 @@ test("legacy Sample defaults migrate once while other projects and history remai
     for (const expected of intendedRoles) {
       const [id] = expected;
       const migrated =
-        id === "refactor" ? [...expected.slice(0, 3), "max"] : expected;
+        id === "refactor"
+          ? [...expected.slice(0, 3), "max"]
+          : id === "review"
+            ? [...expected.slice(0, 3), "medium"]
+            : expected;
       assert.deepEqual(assignment(result.project.agents, id), migrated);
-      const role = result.project.agents.find(agent => agent.id === id);
-      const preset = defaultAgents.find(agent => agent.id === id);
+      const role = result.project.agents.find((agent) => agent.id === id);
+      const preset = defaultAgents.find((agent) => agent.id === id);
       assert.equal(role.name, preset.name);
       assert.equal(role.description, preset.description);
     }
     assert.deepEqual(
-      result.project.agents.find(agent => agent.id === "custom"),
+      result.project.agents.find((agent) => agent.id === "custom"),
       custom
     );
     assert.deepEqual(
@@ -223,17 +226,14 @@ test("legacy Sample defaults migrate once while other projects and history remai
       existingAgents
     );
     assert.equal(readFileSync(journal, "utf8"), originalLog);
-    assert.equal(
-      db.prepare("SELECT data FROM changes").get().data,
-      manualChange
-    );
+    assert.equal(db.prepare("SELECT data FROM changes").get().data, manualChange);
     const [task] = result.tasks;
     assert.equal(task.id, history.id);
     assert.equal(task.agentId, history.agentId);
     assert.equal(task.status, "done");
     assert.equal(task.description, "Earlier task description");
     assert.deepEqual(
-      task.events.map(event => [
+      task.events.map((event) => [
         event.source,
         event.model,
         event.effort,
@@ -245,14 +245,14 @@ test("legacy Sample defaults migrate once while other projects and history remai
       ]
     );
 
-    const reverted = legacy.find(agent => agent.id === "review");
+    const reverted = legacy.find((agent) => agent.id === "review");
     assert.equal(
       store("saveAgent", { projectId: sampleId, agent: reverted }).error,
       undefined
     );
     assert.deepEqual(
       store("snapshot", { projectId: sampleId }).result.project.agents.find(
-        agent => agent.id === "review"
+        (agent) => agent.id === "review"
       ),
       reverted
     );
@@ -261,15 +261,14 @@ test("legacy Sample defaults migrate once while other projects and history remai
   }
 });
 
-test("reported and requested effort stay distinct from each other and the roster", t => {
+test("reported and requested effort stay distinct from each other and the roster", (t) => {
   const { home, sample, store, report } = isolatedDesk(t);
   const id = projectId(sample);
   const snapshot = () => store("snapshot", { projectId: id });
   const baseline = snapshot();
   assert.equal(baseline.error, undefined);
   assert.equal(
-    baseline.result.project.agents.find(agent => agent.id === "fullstack")
-      .effort,
+    baseline.result.project.agents.find((agent) => agent.id === "fullstack").effort,
     "high"
   );
 
@@ -298,11 +297,8 @@ test("reported and requested effort stay distinct from each other and the roster
     }
   }
   const journal = join(home, "events", id + ".jsonl");
-  const rawEvents = readFileSync(journal, "utf8")
-    .trim()
-    .split("\n")
-    .map(JSON.parse);
-  const efforts = rows =>
+  const rawEvents = readFileSync(journal, "utf8").trim().split("\n").map(JSON.parse);
+  const efforts = (rows) =>
     rows.map(({ status, requestedEffort, effort }) => [
       status,
       requestedEffort,
@@ -334,22 +330,18 @@ test("reported and requested effort stay distinct from each other and the roster
   ]);
 
   const [agent] = result.project.agents;
-  const save = effort =>
+  const save = (effort) =>
     store("saveAgent", { projectId: id, agent: { ...agent, effort } });
   assert.equal(save("persistent").error, undefined);
   assert.equal(snapshot().result.project.agents[0].effort, "persistent");
-  for (const value of [null, "custom"])
-    assert.match(save(value).error, effortError);
+  for (const value of [null, "custom"]) assert.match(save(value).error, effortError);
   assert.equal(snapshot().result.project.agents[0].effort, "persistent");
   const cleared = save("");
   assert.equal(cleared.error, undefined);
-  assert.equal(
-    Object.hasOwn(snapshot().result.project.agents[0], "effort"),
-    false
-  );
+  assert.equal(Object.hasOwn(snapshot().result.project.agents[0], "effort"), false);
 });
 
-test("version 2 Sample rosters keep the approved frontend route when merging roles", t => {
+test("version 2 Sample rosters keep the approved frontend route when merging roles", (t) => {
   const { home, sample, store } = isolatedDesk(t);
   const id = projectId(sample);
   const route = {
@@ -358,10 +350,10 @@ test("version 2 Sample rosters keep the approved frontend route when merging rol
     effort: "xhigh",
     dispatchVersion: 1,
   };
-  const retained = defaultAgents.filter(agent => agent.id !== "fullstack");
+  const retained = defaultAgents.filter((agent) => agent.id !== "fullstack");
   const legacy = [
     ...retained,
-    ...["ba", "frontend", "backend", "qa", "visual_qa"].map(id => ({
+    ...["ba", "frontend", "backend", "qa", "visual_qa"].map((id) => ({
       id,
       name: id,
       description: id,
@@ -384,14 +376,13 @@ test("version 2 Sample rosters keep the approved frontend route when merging rol
       JSON.stringify(legacy)
     );
     db.prepare("INSERT INTO roster_migrations VALUES (?, 2)").run(id);
-    const snapshot = () =>
-      store("snapshot", { projectId: id }).result.project.agents;
+    const snapshot = () => store("snapshot", { projectId: id }).result.project.agents;
     const migrated = snapshot();
     assert.deepEqual(
-      migrated.map(a => a.id).sort(),
-      defaultAgents.map(a => a.id).sort()
+      migrated.map((a) => a.id).sort(),
+      defaultAgents.map((a) => a.id).sort()
     );
-    const fullstack = migrated.find(a => a.id === "fullstack");
+    const fullstack = migrated.find((a) => a.id === "fullstack");
     for (const [key, value] of Object.entries(route))
       assert.equal(fullstack[key], value);
     assert.deepEqual(approvedRoute(fullstack, defaultAgents), {

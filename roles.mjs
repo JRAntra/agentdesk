@@ -70,13 +70,7 @@ const original = [
     "Gemini 4 Hydrogen XHigh",
     "整理先修依赖、课程和练习草稿，提交真人审核。",
   ],
-  [
-    "refactor",
-    "代码重构",
-    "Anthropic",
-    "Claude Opus 5.5",
-    "优化结构并验证行为不变。",
-  ],
+  ["refactor", "代码重构", "Anthropic", "Claude Opus 5.5", "优化结构并验证行为不变。"],
 ].map(([id, name, provider, model, description]) => ({
   id,
   name,
@@ -93,8 +87,10 @@ const original = [
 // Keep the original approval baseline for existing, unrelated projects.
 export const routeDefaults = [
   ...original,
-  { ...original.find(a => a.id === "frontend"), id: "fullstack" },
+  { ...original.find((a) => a.id === "frontend"), id: "fullstack" },
 ];
+const legacyReview =
+  "在隔离会话检查冻结版本，设计并验证正反用例，复测缺陷。交付复现证据、风险和未测项，不修改被审实现。";
 const mandates = {
   tl: [
     "技术负责人兼需求分析",
@@ -112,9 +108,13 @@ const mandates = {
     "交互设计与体验复核",
     "把已定流程细化为页面状态、文案和无障碍规格，对照实际页面复核偏差。提交体验证据，不能代替独立验收。",
   ],
+  tester: [
+    "独立测试",
+    "按锁定的验收条件设计正反测试，核对运行证据，记录复现步骤与回归结果。不能修改业务要求或用推测代替实测。",
+  ],
   review: [
-    "独立审查与测试",
-    "在隔离会话检查冻结版本，设计并验证正反用例，复测缺陷。交付复现证据、风险和未测项，不修改被审实现。",
+    "独立代码审查",
+    "独立检查冻结差异、安全、架构与维护性，区分阻塞项、非阻塞项和建议。不能改写实现或替代测试证据。",
   ],
   content: [
     "课程设计",
@@ -124,17 +124,38 @@ const mandates = {
     "代码重构",
     "仅在单独授权的范围内调整结构，提供前后行为对照及回归证据。不得夹带功能、改变对外契约或与全栈争写。",
   ],
+  arbitrator: [
+    "独立仲裁",
+    "仅在争议或重复失败时独立核对锁定需求、历史裁决和实测证据。不能增加预算、修改需求、豁免安全问题或直接放行。",
+  ],
+  summarizer: [
+    "交接摘要",
+    "按需压缩上下文，保留版本、决策、未解决事项和证据引用。不执行操作或改变状态。",
+  ],
 };
+const newProfiles = [
+  ["tester", "GPT-6.2 Sol", "medium"],
+  ["arbitrator", "GPT-6.3 Astra", "xhigh"],
+  ["summarizer", "GPT-5.6 Luna", "low"],
+];
+for (const [id, model, effort] of newProfiles) {
+  const [name, description] = mandates[id];
+  routeDefaults.push({ id, name, description, provider: "OpenAI", model, effort });
+}
 export const defaultAgents = Object.entries(mandates).map(
   ([id, [name, description]]) => ({
-    ...routeDefaults.find(a => a.id === id),
+    ...routeDefaults.find((a) => a.id === id),
+    ...(id === "review" ? { effort: "high", dispatchVersion: 1 } : {}),
+    ...(id === "content"
+      ? { model: "Gemini 4 Hydrogen", effort: "medium", dispatchVersion: 1 }
+      : {}),
     name,
     description,
   })
 );
 
 export function consolidate(agents) {
-  const byId = new Map(agents.map(a => [a.id, a]));
+  const byId = new Map(agents.map((a) => [a.id, a]));
   const next = [];
   for (const def of defaultAgents) {
     const agent =
@@ -150,9 +171,7 @@ export function consolidate(agents) {
         description: def.description,
       });
   }
-  return next.concat(
-    agents.filter(a => !routeDefaults.some(d => d.id === a.id))
-  );
+  return next.concat(agents.filter((a) => !routeDefaults.some((d) => d.id === a.id)));
 }
 
 // Only upgrade matching version 1 defaults in the original Sample project.
@@ -164,8 +183,8 @@ const previous = new Map([
   ["review", ["Anthropic", "Claude Opus 5.5"]],
 ]);
 export function upgradeRoster(agents, defaults = routeDefaults) {
-  const byID = new Map(defaults.map(d => [d.id, d]));
-  return agents.map(agent => {
+  const byID = new Map(defaults.map((d) => [d.id, d]));
+  return agents.map((agent) => {
     const out = { ...agent };
     const def = byID.get(out.id);
     if (!def || out.dispatchVersion === 1) return out;
@@ -174,12 +193,37 @@ export function upgradeRoster(agents, defaults = routeDefaults) {
       out.provider = def.provider;
       out.model = def.model;
     }
-    if (
-      out.effort == null &&
-      out.provider === def.provider &&
-      out.model === def.model
-    )
+    if (out.effort == null && out.provider === def.provider && out.model === def.model)
       out.effort = def.effort;
     return out;
   });
+}
+
+// Do not infer consent to fill out an empty or bespoke team. Only extend the
+// former standard seven-role roster; keep local accounts and routing intact.
+export function upgradeV3(agents) {
+  const ids = new Set(agents.map((a) => a.id));
+  const standard = [
+    "tl",
+    "architect",
+    "ux",
+    "fullstack",
+    "content",
+    "refactor",
+    "review",
+  ];
+  if (!standard.every((key) => ids.has(key))) return agents;
+  const expanded = agents.map((a) => {
+    if (
+      a.id !== "review" ||
+      a.name !== "独立审查与测试" ||
+      a.description !== legacyReview
+    )
+      return a;
+    return { ...a, name: mandates.review[0], description: mandates.review[1] };
+  });
+  for (const [key] of newProfiles) {
+    if (!ids.has(key)) expanded.push({ ...defaultAgents.find((a) => a.id === key) });
+  }
+  return expanded;
 }

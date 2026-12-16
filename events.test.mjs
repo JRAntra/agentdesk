@@ -70,3 +70,36 @@ test("CLI writes sanitized events for a canonical project path", async t => {
     )
   );
 });
+
+test("reports cannot overwrite local or imported automatic jobs", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { initialize, publish } = await import("./bridge.mjs");
+  const { projectId, reportEvent } = await import("./events.mjs");
+  const home = await realpath(await mkdtemp(join(tmpdir(), "desk-lock-")));
+  const previous = process.env.AGENT_DESK_HOME;
+  process.env.AGENT_DESK_HOME = home;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.AGENT_DESK_HOME;
+    else process.env.AGENT_DESK_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  });
+  const db = new DatabaseSync(join(home, "desk.sqlite"));
+  db.exec("CREATE TABLE requirements(project TEXT,id TEXT)");
+  db.prepare("INSERT INTO requirements VALUES(?,?)").run(projectId(home), "local");
+  db.close();
+  const report = { agentId: "tl", title: "Try", status: "done", message: "Complete" };
+  const send = id => reportEvent({ ...report, id }, { projectPath: home });
+  await assert.rejects(send("local"), /调度器/);
+  initialize(home, "Example", []);
+  for (const kind of ["requirement", "subtask"]) {
+    publish(home, { ...report, id: kind, status: "running", at: new Date().toISOString() },
+      { kind, parentId: kind === "subtask" ? "requirement" : undefined });
+    await assert.rejects(send(kind), /调度器/);
+    const ticket = JSON.parse(await readFile(join(home, ".agentdesk", "tickets", kind + ".json"), "utf8"));
+    assert.equal(ticket.status, "running");
+    assert.equal(ticket.events.length, 1);
+  }
+  await send("external");
+  const journal = await readFile(join(home, "events", projectId(home) + ".jsonl"), "utf8");
+  assert.equal(JSON.parse(journal).id, "external");
+});

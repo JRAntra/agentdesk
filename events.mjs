@@ -1,6 +1,6 @@
 import { optionalEffort } from "./effort.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -84,6 +84,21 @@ export async function reportEvent(
     kind,
     source,
   };
+  // Reports (MCP, external CLI or standalone delegate) must not shadow
+  // locally owned jobs even if the project has no bridge or lost its tickets.
+  const database = join(agentDeskHome(), "desk.sqlite");
+  if (lstatSync(database, { throwIfNoEntry: false })) {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(database, { readOnly: true });
+    try {
+      db.exec("PRAGMA busy_timeout=3000");
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='requirements'").get() &&
+          db.prepare("SELECT 1 FROM requirements WHERE project=? AND id=?").get(projectId(projectPath), id))
+        throw Error("自动任务只能通过调度器更新");
+    } finally {
+      db.close();
+    }
+  }
   publish(realpathSync(projectPath), event, { kind: "report" });
   const file = join(agentDeskHome(), "events", projectId(projectPath) + ".jsonl");
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });

@@ -25,7 +25,7 @@ export function configuration(args = process.argv.slice(2)) {
 }
 
 async function serve({ projectPath, prefix }) {
-  const server = new McpServer({ name: "agentdesk-team", version: "2.2.0" });
+  const server = new McpServer({ name: "agentdesk-team", version: "3.0.0" });
   const roleId = z.string().regex(/^[a-zA-Z0-9_.:-]{1,120}$/);
   function registered() {
     statSync(join(agentDeskHome(), "desk.sqlite"));
@@ -103,7 +103,7 @@ async function serve({ projectPath, prefix }) {
       }
       try {
         const { apply } = await import("./store.mjs");
-        const { project, tasks } = await apply("snapshot", {
+        const { project, tasks } = await apply("projectContext", {
           projectId: projectId(projectPath),
         });
         if (project?.path !== projectPath) return textResult(registrationError, true);

@@ -1,3 +1,4 @@
+import { upgradeV3 } from "./roles.mjs";
 import { randomUUID } from "node:crypto";
 import { basename, join, dirname } from "node:path";
 import {
@@ -97,7 +98,7 @@ export function manifest(path) {
   if (!dir) return null;
   const p = parse(join(dir, "project.json"));
   check(
-    p?.schemaVersion === 1 &&
+    [1, 2].includes(p?.schemaVersion) &&
       id(p.id) &&
       safe(p.name) &&
       p.name.trim() &&
@@ -105,7 +106,7 @@ export function manifest(path) {
     "无效项目清单或不支持的版本，原文件已保留"
   );
   return {
-    schemaVersion: 1,
+    schemaVersion: p.schemaVersion,
     id: p.id,
     name: p.name,
     description: p.description,
@@ -119,7 +120,9 @@ function projectRole({ id: key, name, description = "" }) {
 function readTeam(dir) {
   const data = parse(join(dir, "team.json"));
   check(
-    data?.schemaVersion === 1 && Array.isArray(data.roles) && data.roles.length <= 100
+    [1, 2].includes(data?.schemaVersion) &&
+      Array.isArray(data.roles) &&
+      data.roles.length <= 100
   );
   const roles = data.roles.map(projectRole);
   check(new Set(roles.map((r) => r.id)).size === roles.length);
@@ -130,19 +133,20 @@ export function initialize(path, name, agents) {
   if (existing) return { ...existing, roles: readTeam(root(path)), created: false };
   name = name?.trim() || basename(path);
   check(safe(name) && name && !privateText(name), "请填写不含敏感信息的项目名");
-  const project = { schemaVersion: 1, id: randomUUID(), name, description: "" };
+  const project = { schemaVersion: 2, id: randomUUID(), name, description: "" };
   const roles = agents.map(projectRole);
   check(!privateText(JSON.stringify(roles)), "角色说明含本机路径或敏感内容");
   const dir = mkdtempSync(join(folder(path), ".agentdesk-init-"));
+  ensureV2(dir);
   mkdirSync(join(dir, "tickets"));
   mkdirSync(join(dir, "docs"));
   writeFileSync(join(dir, "project.json"), stringify(project));
-  writeFileSync(join(dir, "team.json"), stringify({ schemaVersion: 1, roles }));
+  writeFileSync(join(dir, "team.json"), stringify({ schemaVersion: 2, roles }));
   writeFileSync(join(dir, ".gitignore"), ".lock-*\n.tmp-*\nlocal/\n.DS_Store\n");
   writeFileSync(join(dir, "tickets", ".gitkeep"), "");
   writeFileSync(
     join(dir, "README.md"),
-    "# AgentDesk Bridge v1\n\n提交本目录中的项目清单、角色、文档与工单。不要提交本机数据库、账号、令牌、执行授权、运行日志和模型原始输出。\n\n多方编辑同一工单时，合并事件并检查最后状态，再用 AgentDesk 校验。阅读 docs/guide.md 后再接手工作。\n"
+    "# AgentDesk Bridge v2\n\n提交本目录中的项目清单、角色、文档与工单。不要提交本机数据库、账号、令牌、执行授权、运行日志和模型原始输出。\n\n多方编辑同一工单时，合并事件并检查最后状态，再用 AgentDesk 校验。阅读 docs/guide.md 后再接手工作。\n"
   );
   writeFileSync(
     join(dir, "docs", "guide.md"),
@@ -173,7 +177,7 @@ export function editProject(path, update) {
       if (index >= 0 && JSON.stringify(roles[index]) === JSON.stringify(role)) return;
       roles[index < 0 ? roles.length : index] = role;
       check(roles.length <= 100);
-      write(file, { schemaVersion: 1, roles });
+      write(file, { schemaVersion: parse(file).schemaVersion, roles });
     } else {
       check(safe(update.name) && update.name.trim() && !privateText(update.name));
       write(file, { ...parse(file), name: update.name });
@@ -298,6 +302,10 @@ export function publish(
   };
   return locked(file, () => {
     const old = stat(file) ? snapshot(file, p.id) : null;
+    check(
+      kind !== "report" || !["requirement", "subtask"].includes(old?.kind),
+      "自动任务只能通过调度器更新"
+    );
     if (old && expectedAt)
       check(old.events.at(-1).at <= expectedAt, "共享工单已更新，请刷新");
     const events = (old?.events ?? history).map((e) => ({
@@ -398,4 +406,249 @@ export function readDocument(path, relative) {
     "未登记此文档"
   );
   return { content: text(join(path, relative)) };
+}
+
+// Bridge v2 extends the project, not the v1 ticket event format. Governance
+// files are handoff data, never runnable jobs, local settings or permissions.
+const sections = ["requirements", "bugs", "decisions", "checkpoints"];
+const limitKeys = new Set([
+  "featureTokens",
+  "projectTokens",
+  "bugTokens",
+  "agentTokens",
+  "requestTokens",
+  "maxCalls",
+  "maxMinutes",
+  "maxRepairs",
+  "maxBugFixes",
+  "maxNoProgress",
+  "maxDisputes",
+  "maxArbitrations",
+  "maxPostFix",
+  "maxReviews",
+  "maxApiRetries",
+  "maxDesigns",
+  "maxUSD",
+]);
+const defaultLimits = [
+  "# AgentDesk Bridge v2. Optional numeric ceilings, one key per line.",
+  "# Local permissions and stricter limits always take precedence.",
+  "# maxCalls: 25",
+  "# maxMinutes: 30",
+  "# maxRepairs: 5",
+  "",
+].join("\n");
+
+function parseLimits(raw) {
+  const limits = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const item = line.replace(/(?:^|\s+)#.*$/, "").trimEnd();
+    if (!item.trim()) continue;
+    const match = /^([a-zA-Z]+):\s+([0-9]+(?:\.[0-9]+)?)$/.exec(item);
+    const key = match?.[1],
+      value = Number(match?.[2]);
+    check(
+      limitKeys.has(key) &&
+        !Object.hasOwn(limits, key) &&
+        Number.isFinite(value) &&
+        value > 0 &&
+        value <= Number.MAX_SAFE_INTEGER &&
+        (key === "maxUSD" || Number.isInteger(value)),
+      "governance.yaml 只接受已知、不重复的正数上限"
+    );
+    limits[key] = value;
+  }
+  return limits;
+}
+
+export function readLimits(path) {
+  if (manifest(path)?.schemaVersion !== 2) return {};
+  const file = join(root(path), "governance.yaml");
+  return stat(file) ? parseLimits(text(file)) : {};
+}
+
+function ensureV2(dir) {
+  const config = join(dir, "governance.yaml");
+  if (stat(config)) parseLimits(text(config));
+  for (const part of sections) {
+    const d = join(dir, part);
+    if (stat(d)) folder(d);
+  }
+  for (const part of sections) {
+    const d = join(dir, part);
+    if (!stat(d)) mkdirSync(d);
+    const keep = join(folder(d), ".gitkeep");
+    if (!stat(keep)) writeFileSync(keep, "", { flag: "wx" });
+  }
+  if (!stat(config)) writeFileSync(config, defaultLimits, { flag: "wx" });
+}
+
+// Explicit, repeatable migration. Write project.json last as the version marker.
+export function migrateBridge(path) {
+  const original = readBridge(path);
+  check(original, "请先初始化项目");
+  const dir = root(path);
+  const file = join(dir, "project.json");
+  const team = join(dir, "team.json");
+  locked(file, () =>
+    locked(team, () => {
+      const current = manifest(path);
+      check(current.id === original.bridge.id);
+      if (current.schemaVersion === 2) return;
+      const roles = upgradeV3(readTeam(dir)).map(projectRole);
+      check(roles.length <= 100 && !privateText(JSON.stringify(roles)));
+      ensureV2(dir);
+      write(team, { schemaVersion: 2, roles });
+      write(file, { ...parse(file), schemaVersion: 2 });
+    })
+  );
+  return manifest(path);
+}
+
+// Build restrictive projections in both directions. No arbitrary free-form
+// prompts, model answers, stack traces, paths, local checkpoints or accounts.
+const number = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
+const tag = (v) => (id(v) ? v : "");
+const hash = (v) => (typeof v === "string" && /^[a-f0-9]{7,64}$/i.test(v) ? v : "");
+const shortTitle = (v) =>
+  safe(v, 512) && !privateText(v) && !/[\r\n]/.test(v) ? v : "内容仅限本机";
+function projectSection(part, value) {
+  if (part === "checkpoints") {
+    check(value && typeof value === "object" && !Array.isArray(value));
+    return {
+      phase: tag(value.phase),
+      delivery: shortTitle(value.delivery || ""),
+      title: shortTitle(value.title),
+      repairs: number(value.repairs),
+      codeVersion: hash(value.codeVersion),
+    };
+  }
+  check(Array.isArray(value) && value.length <= 500);
+  return value.map((entry) => {
+    check(entry && typeof entry === "object" && !Array.isArray(entry));
+    if (part === "requirements")
+      return {
+        version: number(entry.version),
+        locked: entry.locked === true,
+        base: hash(entry.base),
+        acceptanceCount: Array.isArray(entry.acceptance)
+          ? entry.acceptance.length
+          : number(entry.acceptanceCount),
+      };
+    if (part === "bugs")
+      return {
+        id: tag(entry.id),
+        kind: tag(entry.kind),
+        status: tag(entry.status),
+        fingerprint: hash(entry.fingerprint),
+        codeVersion: hash(entry.codeVersion),
+        retryCount: number(entry.retryCount),
+        noProgressCount: number(entry.noProgressCount),
+        requirementVersion: number(entry.requirementVersion),
+        arbitrationCount: number(entry.arbitrationCount),
+      };
+    return {
+      id: tag(entry.id),
+      bugId: tag(entry.bugId),
+      decision: tag(entry.decision),
+      codeVersion: hash(entry.codeVersion),
+    };
+  });
+}
+
+function envelope(file, projectId, part) {
+  const record = parse(file);
+  check(
+    record?.schemaVersion === 2 &&
+      record.projectId === projectId &&
+      id(record.id) &&
+      basename(file) === record.id + ".json" &&
+      record.section === part &&
+      safe(record.updatedAt, 32) &&
+      Number.isFinite(Date.parse(record.updatedAt)),
+    "治理摘要的项目、文件名或版本不匹配"
+  );
+  return {
+    id: record.id,
+    updatedAt: record.updatedAt,
+    data: projectSection(part, record.data),
+  };
+}
+
+export function shareFlow(path, flow, expectedProject) {
+  const project = manifest(path);
+  if (project?.schemaVersion !== 2) return;
+  check(!expectedProject || expectedProject === project.id, "项目身份发生变化");
+  check(id(flow.id));
+  const dir = root(path);
+  const updatedAt = new Date(flow.updatedAt ?? Date.now()).toISOString();
+  const files = sections.map((part) => [
+    part,
+    join(folder(join(dir, part)), flow.id + ".json"),
+  ]);
+  locked(files.at(-1)[1], () => {
+    const pending = [];
+    for (const [part, file] of files) {
+      const old = stat(file) ? envelope(file, project.id, part) : null;
+      check(
+        !old || Date.parse(old.updatedAt) <= Date.parse(updatedAt),
+        "已有较新的治理记录，请先刷新"
+      );
+      const data = projectSection(
+        part,
+        part === "checkpoints" ? flow : (flow[part] ?? [])
+      );
+      if (!old && Array.isArray(data) && !data.length) continue;
+      if (
+        old &&
+        JSON.stringify(old.data) === JSON.stringify(data) &&
+        part !== "checkpoints"
+      )
+        continue;
+      pending.push([
+        file,
+        {
+          schemaVersion: 2,
+          projectId: project.id,
+          id: flow.id,
+          section: part,
+          updatedAt,
+          data,
+        },
+      ]);
+    }
+    for (const [file, record] of pending) write(file, record);
+  });
+}
+
+export function readSharedFlows(path) {
+  const project = manifest(path);
+  if (project?.schemaVersion !== 2) return [];
+  const flows = new Map();
+  let total = 0;
+  for (const part of sections) {
+    const d = join(root(path), part);
+    if (!stat(d)) continue;
+    for (const name of readdirSync(folder(d)).sort()) {
+      if (name.startsWith(".") || !name.endsWith(".json")) continue;
+      const file = join(d, name);
+      total += stat(file)?.size ?? 0;
+      check(total <= 16 * 1024 * 1024 && flows.size <= 5000, "治理摘要过大，请归档");
+      const row = envelope(file, project.id, part);
+      const item = flows.get(row.id) ?? {
+        id: row.id,
+        shared: true,
+        requirements: [],
+        bugs: [],
+        decisions: [],
+        backlog: [],
+        history: [],
+      };
+      if (part === "checkpoints")
+        Object.assign(item, row.data, { updatedAt: row.updatedAt });
+      else item[part] = row.data;
+      flows.set(row.id, item);
+    }
+  }
+  return Array.from(flows.values()).filter((item) => item.updatedAt);
 }

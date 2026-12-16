@@ -1,0 +1,5 @@
+# AgentDesk Bridge v2. Optional numeric ceilings, one key per line.
+# Local permissions and stricter limits always take precedence.
+# maxCalls: 25
+# maxMinutes: 30
+# maxRepairs: 5

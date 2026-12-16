@@ -9,7 +9,7 @@ import { configuration } from "./mcp.mjs";
 import { agentDeskHome } from "./events.mjs";
 
 const { projectPath, prefix } = configuration();
-const client = new Client({ name: "agentdesk-doctor", version: "2.2.0" });
+const client = new Client({ name: "agentdesk-doctor", version: "3.0.0" });
 try {
   await client.connect(
     new StdioClientTransport({

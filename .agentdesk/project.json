@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
   "name": "AgentDesk",
   "description": "Independent desktop and self-hosted project dashboard for multi-agent teams."
