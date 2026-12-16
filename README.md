@@ -10,7 +10,7 @@
 npm ci && npm run build && npm start
 ```
 
-打开终端给出的完整地址（默认端口 4317，令牌只在浏览器内存中）。服务器部署时用 `ssh -L 4317:127.0.0.1:4317 host` 转发，长期运行用 `PORT` 和至少 32 字节随机的 `AGENT_DESK_TOKEN`，不开放公网端口。macOS 桌面版：安装 Xcode Command Line Tools 后 `npm run mac`，打开 `dist/AgentDesk.app`。首次打包前先运行一次 `bash mac/identity.sh` 创建本地签名身份，否则每次重新打包后 macOS 都会再次询问文件夹权限（也可用 `AGENT_DESK_SIGN_IDENTITY` 指定已有证书）。数据默认在 `~/Library/Application Support/AgentDesk`，可用 `AGENT_DESK_HOME` 指定。`npm test` 运行测试。
+打开终端给出的完整地址（默认端口 4317，令牌只在浏览器内存中）。服务器部署时用 `ssh -L 4317:127.0.0.1:4317 host` 转发，长期运行用 `PORT` 和至少 32 字节随机的 `AGENT_DESK_TOKEN`，不开放公网端口。macOS 桌面版：安装 Xcode Command Line Tools 后运行 `bash mac/deploy.sh`，会拉取最新 main、打包、安装到 `~/Applications/AgentDesk.app`，并把旧版本移到废纸篓、清理隔离副本与临时文件（项目数据保留）；只打包不安装用 `npm run mac`，产物在 `dist/AgentDesk.app`。首次打包前先运行一次 `bash mac/identity.sh` 创建本地签名身份，否则每次重新打包后 macOS 都会再次询问文件夹权限（也可用 `AGENT_DESK_SIGN_IDENTITY` 指定已有证书）。数据默认在 `~/Library/Application Support/AgentDesk`，可用 `AGENT_DESK_HOME` 指定。`npm test` 运行测试。
 
 ## 使用
 
