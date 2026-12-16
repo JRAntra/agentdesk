@@ -433,3 +433,14 @@ form label.permission{flex-direction:row;align-items:baseline;line-height:1.6}
 .gov-meter progress{display:block;width:100%;height:6px;margin-bottom:5px;accent-color:var(--accent)}
 .text-only{color:#9a4b00}
 .intake-note.text-only{background:#fff6e8;color:#8a4a00}
+.consent{border:2px solid #c9d2f5;background:#f2f5ff;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;font-size:13px;color:#35468a}
+.consent.on{border-color:#465bd6;background:#eef1ff}
+.consent.off{border-color:#f0b35c;background:#fff6e8;color:#8a4a00}
+.consent .consent-toggle{margin:0;font-size:15px;align-items:center;gap:10px;color:inherit}
+.consent .consent-toggle input{width:20px;height:20px}
+.consent .consent-toggle span{display:flex;flex-direction:column;gap:2px}
+.consent .consent-toggle small{font-size:12px;font-weight:400;opacity:.85}
+.consent p{margin:0;color:inherit}
+.consent .text-only .link{margin-left:6px}
+.consent .consent-files,.consent .consent-note{font-size:12px;opacity:.8}
+.chat-compose .consent{margin:10px 0}

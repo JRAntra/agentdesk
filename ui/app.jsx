@@ -294,7 +294,8 @@ function SetupAssistant({ projectId, initial, run, onTeam, onClose }) {
 }
 // Uncontrolled selects: the page syncs every 2.5 s and a controlled select would reset while a WebKit menu is open.
 const Automation = React.memo(function Automation({ saved, run, busy, agents, projectId, onTeam }) {
-  const [level, setLevel] = useState(saved?.level || 0), [paused, setPaused] = useState(!!saved?.paused), [confirmed, setConfirmed] = useState(false),
+  const initial = saved?.revision ? saved.level : 4;
+  const [level, setLevel] = useState(initial), [paused, setPaused] = useState(!!saved?.paused), [confirmed, setConfirmed] = useState(false),
     [draft, setDraft] = useState(() => draftOf(saved)), [assisting, setAssisting] = useState(false);
   const active = level > 0 && !paused, steps = setupSteps(level, draft, agents), missing = active ? steps.filter((s) => s.ok === false) : [];
   function save(e) {
@@ -309,10 +310,10 @@ const Automation = React.memo(function Automation({ saved, run, busy, agents, pr
     if (name in draft) setDraft((d) => ({ ...d, [name]: value }));
   }}>
     <div className="flex"><h2>项目自动化</h2><small>已保存 · L{saved?.level || 0} {saved?.paused && "已暂停"}</small></div>
-    <label>最高权限<select name="level" defaultValue={saved?.level || 0} onChange={(e) => setLevel(Number(e.target.value))}>
+    <label>最高权限<select name="level" defaultValue={initial} onChange={(e) => setLevel(Number(e.target.value))}>
       {levels.map((t, i) => <option key={i} value={i}>L{i} · {t}</option>)}<option disabled>L6 · 生产发布（仅人工）</option></select></label>
     <label className="permission"><input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />暂停项目自动化（保存后生效）</label>
-    <p>权限逐级累加，填写对应配置并保存后生效；每次提需求仍需单独勾选。L6 生产发布始终由人工操作。</p>
+    <p>权限逐级累加，填写对应配置并保存后生效；未保存过的项目默认建议 L4（改代码、跑测试、推送分支并创建 PR，合并仍由你决定）。提需求时默认勾选全自动执行，可按次取消。L6 生产发布始终由人工操作。</p>
     {level >= 3 && <p>隔离容器会执行指定测试及仓库已声明的 build、typecheck、type-check、test:acceptance 和 test:regression 脚本，全部通过才可交付。</p>}
     {assisting ? <SetupAssistant projectId={projectId} initial={level} run={run} onTeam={onTeam} onClose={() => setAssisting(false)} />
       : <div className="assistant-offer"><span><b>不想手动填写？</b>TL 会检查环境并逐步带你配置，你只需选择允许或不允许。</span>
@@ -526,20 +527,25 @@ const submitLabel = (automation, checked) => {
   const level = automation?.level || 0;
   return !checked || !level || automation.paused ? "提交给 TL（仅出方案，不改代码）" : level < 2 ? "提交给 TL（只读代码，出方案）" : "提交给 TL 并执行 L" + level;
 };
-function Consent({ automation, checked: outer, onChange }) {
-  const [own, setOwn] = useState(false), checked = onChange ? outer : own;
+// Shown before the requirement itself: whether the team may change code is the first decision of a submission.
+// Ticked by default when project automation allows it; unticking keeps the run to a text plan.
+function Consent({ automation, checked: outer, onChange, go }) {
+  const [own, setOwn] = useState(true), checked = onChange ? outer : own;
   onChange ||= setOwn;
-  const level = automation?.level || 0, enabled = level > 0 && !automation.paused;
-  return <><label className="permission"><input type="checkbox" name="implement" disabled={!enabled} checked={enabled && checked} onChange={(e) => onChange(e.target.checked)} />全自动执行 · 本次启用项目自动化 L{level} {automation?.paused && "（已暂停）"}</label>
-    <p>{enabled ? "勾选后 TL 会拆分并派工，可" + rights(level) + "。将向模型发送以下文件，请确认已获授权，每次提交需单独勾选。" : "默认只生成文本分工与汇总，可在「账号与自动化」设置权限。"}
-      {(!enabled || !checked || level < 2) && <b className="text-only"> 不勾选或低于 L2 时只产出文本方案，代码库不会有任何改动；要让成员改代码，请把项目自动化设为 L2 及以上并勾选本项。</b>}</p>
-    {enabled && <p>{automation.files?.join("、") || "未指定上下文文件"}{level >= 2 && " · 可修改范围 " + automation.paths.join("、")}</p>}
-    <p>需求标题、负责人和阶段可能通过 Git 共享，请只提交脱敏内容。调用模型会消耗额度。</p></>;
+  const level = automation?.level || 0, enabled = level > 0 && !automation.paused, on = enabled && checked, codes = on && level >= 2;
+  return <div className={"consent " + (codes ? "on" : "off")}>
+    <label className="permission consent-toggle"><input type="checkbox" name="implement" disabled={!enabled} checked={on} onChange={(e) => onChange(e.target.checked)} />
+      <span><b>全自动执行 · L{level}</b>{automation?.paused && "（项目自动化已暂停）"}<small>{enabled ? "可" + rights(level) : "项目自动化未启用，只能产出文本方案"}</small></span></label>
+    {codes ? <p>TL 会拆分派工，成员在隔离工作区改代码{level >= 3 && "、跑测试"}{level >= 4 && "，并推送分支、创建 PR"}{level >= 5 && "、自动合并并部署预发布"}。将向模型发送以下文件，提交前请确认已获授权。</p>
+      : <p className="text-only">{enabled ? (on ? "当前项目只到 L" + level + "，成员读不到也改不了代码，" : "未勾选，") : ""}本次只产出文本方案，代码库不会有任何改动。要让成员改代码，请把项目自动化设为 L2 及以上（推荐 L4）并勾选本项。
+        {go && <button type="button" className="link" onClick={() => go(7)}>去设置自动化<ArrowRight /></button>}</p>}
+    {on && <p className="consent-files">{automation.files?.join("、") || "未指定上下文文件"}{level >= 2 && " · 可修改范围 " + automation.paths.join("、")}</p>}
+    <p className="consent-note">需求标题、负责人和阶段可能通过 Git 共享，请只提交脱敏内容。调用模型会消耗额度。</p></div>;
 }
 function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setMode, codeAccess }) {
   const lead = agents.find((a) => a.id === "tl") || { id: "tl", name: "Tech Leader" }, pm = { ...lead, name: "TL" };
   const [text, setText] = useState(""), [title, setTitle] = useState(""), [size, setSize] = useState("feature"), [requirement, setRequirement] = useState(uuid),
-    [problem, setProblem] = useState(""), [clearing, setClearing] = useState(false), [implementOn, setImplementOn] = useState(false), thread = useRef(), box = useRef(), form = useRef();
+    [problem, setProblem] = useState(""), [clearing, setClearing] = useState(false), [implementOn, setImplementOn] = useState(true), thread = useRef(), box = useRef(), form = useRef();
   const enabled = (p.automation?.level || 0) > 0 && !p.automation.paused, leadReady = !!activeRoute(lead);
   const teamReady = leadReady && agents.some((a) => a.id !== "tl" && activeRoute(a)), waiting = chat.some((m) => m.state === "pending");
   const dictation = useDictation((s) => setText((o) => ((o && !/\s$/.test(o) ? o + " " : o) + s.trim()).slice(0, 4000)), setProblem);
@@ -561,7 +567,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
     const heading = (title.trim() || (first.length > 60 ? first.slice(0, 60) + "…" : first)).replace(/\s+/g, " ");
     if (await run("submitRequirement", { id: requirement, chat: true, size, implement: enabled && implementOn, title: heading,
       description: title.trim() || first !== body ? body : "" })) {
-      setText(""); setTitle(""); setSize("feature"); setRequirement(uuid()); setMode("chat"); setImplementOn(false);
+      setText(""); setTitle(""); setSize("feature"); setRequirement(uuid()); setMode("chat"); setImplementOn(true);
     }
   }
   function keydown(e) {
@@ -601,6 +607,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
     <form ref={form} className={"chat-compose" + (requesting ? " requesting" : "")} onSubmit={(e) => { e.preventDefault(); requesting ? submit() : send(); }}>
       <div className="flex"><Seg items={[["chat", "对话", MessagesSquare], ["requirement", "提需求", Sparkles]]} value={mode} set={(k) => { setMode(k); setProblem(""); }} />
         {requesting ? <SizePicker base={p.governance?.localConfig?.featureTokens} value={size} onChange={(e) => setSize(e.target.value)} /> : <small>Enter 发送 · Shift + Enter 换行</small>}</div>
+      {requesting && <Consent key={policyKey(p.automation)} automation={p.automation} checked={implementOn} onChange={setImplementOn} go={go} />}
       {requesting && <input name="title" maxLength={100} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="需求标题（可选，默认取第一句）" />}
       <div className={"chat-input" + (dictation.listening ? " listening" : "")}>
         <textarea ref={box} name="message" rows={requesting ? 4 : 2} maxLength={requesting ? 4000 : 2000} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keydown}
@@ -611,7 +618,6 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
           {dictation.listening ? <MicOff /> : <Mic />}</button>{dictation.listening && <span className="chat-rec">正在录音</span>}
           <button className="btn primary" disabled={busy || (!text.trim() && !(requesting && title.trim())) || (requesting ? !teamReady : !leadReady || waiting)}>
             {requesting ? <Sparkles /> : <Send />}{requesting ? submitLabel(p.automation, implementOn) : waiting ? "等待回复" : "发送"}</button></div></div>
-      {requesting && <div className="intake-note" key={policyKey(p.automation)}><Consent automation={p.automation} checked={implementOn} onChange={setImplementOn} /></div>}
       {!(requesting ? teamReady : leadReady) && <button className="link" type="button" onClick={() => go(2)}>{requesting ? "请先配置 tl 和至少一位其他成员的派工模型" : "请先配置 TL 的派工模型"}<ArrowRight /></button>}
       {problem && <div role="alert">{problem}</div>}
       {!requesting && <p className="chat-privacy">对话只保存在本机。每次回复会把近期对话、工单摘要和代码库概况发送给 TL 的模型并消耗额度；开启「允许查阅代码」后还会发送相关代码片段。</p>}</form></div>;
@@ -737,7 +743,8 @@ function App() {
       } else if (ok && retry) run("retryRequirement", { taskId: current.id, expectedAt: current.updatedAt, message: f.get("message").trim() });
     }
     return <Dialog title={creating ? "提需求" : root ? "需求详情" : "子任务详情"} close={close} notice={toast}><form onSubmit={submit}>
-      {creating ? <><label>需求标题<input name="title" required maxLength={100} placeholder="例如，为项目日报增加按成员筛选" /></label>
+      {creating ? <><Consent key={policyKey(p.automation)} automation={p.automation} go={(n) => { close(); go(n); }} />
+        <label>需求标题<input name="title" required maxLength={100} placeholder="例如，为项目日报增加按成员筛选" /></label>
         <label>任务规模<SizePicker base={p.governance?.localConfig?.featureTokens} /></label>
         <label>需求说明（可选）<textarea rows={5} name="description" maxLength={4000} placeholder="描述使用场景、期望结果和验收条件…" /></label></> : <>
         {parent && <button type="button" className="link" onClick={() => show(parent)}>返回需求<span className="ellipsis">{parent.title}</span></button>}
@@ -755,7 +762,6 @@ function App() {
       {(creating || retry) && <div className="intake-note"><div className="flex"><b className="ellipsis">{p.name} · TL</b>
         <span>{activeRoute(lead) ? lead.provider + " · " + lead.model + " · " + lead.effort : "未配置"}</span></div>
         <p>TL 兼任需求分析，按需派工并汇总；约束和待审交付按任务传给相关成员。提交会使用已配置的模型并消耗额度。</p>
-        {creating && <div key={policyKey(p.automation)}><Consent automation={p.automation} /></div>}
         {!ok && <button className="link" type="button" onClick={() => go(2)}>请先配置 tl 和至少一位其他成员的派工模型<ArrowRight /></button>}</div>}
       {children.length > 0 && <section><div className="flex"><h3>子任务</h3><small>共 {children.length} 项</small></div>{children.map((c) =>
         <button className="intake-child" key={c.id} type="button" onClick={() => show(c)}><span className="ellipsis">{c.title}<small>{agent(c.agentId).name}</small></span><Status s={c.status} /><ChevronRight /></button>)}</section>}

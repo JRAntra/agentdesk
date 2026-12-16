@@ -100,6 +100,7 @@ export function outline(text, limit = 900) {
   const s = out.join("\n");
   return s.length > limit ? s.slice(0, s.lastIndexOf("\n", limit)) + "\n⋯" : s;
 }
+const NOT_COMMITTED = "不是已提交的常规上下文文件";
 const blocks = (files) => files.map((f) => "=== " + f.path + (f.excerpt ? "（片段）" : "") + " ===\n" + f.content).join("\n");
 
 // A change the model can fix from the message, unlike a policy or system failure.
@@ -266,19 +267,33 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   }
   async function read(path) {
     if (!within(path, paths)) return "不在授权范围内";
-    if (!/^100(644|755) blob /.test(await gitHere("ls-tree", base, "--", path))) return "不是已提交的常规上下文文件";
+    if (!/^100(644|755) blob /.test(await gitHere("ls-tree", base, "--", path))) return NOT_COMMITTED;
     const text = await gitHere("show", base + ":" + path), line = text.split("\n").findIndex((l) => sensitive.test(l));
     if (text.includes("\0")) return "是二进制内容";
     if (line >= 0 || sensitive.test(text)) return (line >= 0 ? "第 " + (line + 1) + " 行" : "") + "疑似包含密钥、令牌或邮箱地址";
     if (contextSize() + path.length + text.length > contextLimit) return "超过上下文上限 " + contextLimit + " 字符";
     context.push({ path, text });
   }
-  for (const path of files) {
+  // Context files are hints saved in the automation settings; after a restructure they may have moved or gone.
+  // Follow a file to its single new location with the same name, and skip it if there is none.
+  const relocate = async (path) => {
+    const name = path.split("/").at(-1), found = (await gitHere("ls-tree", "-r", "--name-only", base, "--", ...paths)).split("\n")
+      .filter((f) => f.split("/").at(-1) === name && within(f, paths) && !context.some((c) => c.path === f));
+    return found.length === 1 ? found[0] : null;
+  };
+  const missing = [];
+  for (const saved of files) {
     guard();
-    const problem = await read(path);
+    let path = saved, problem = await read(path);
+    if (problem === NOT_COMMITTED) {
+      path = await relocate(saved);
+      if (!path) { missing.push(saved); continue; }
+      problem = await read(path);
+    }
     check(!problem, "上下文文件 " + path + " " + problem + "，请处理或从上下文中移除");
   }
-  progress("已核对基线 " + base.slice(0, 12) + " · 授权文件 " + context.length + " 个");
+  progress("已核对基线 " + base.slice(0, 12) + " · 授权文件 " + context.length + " 个" +
+    (missing.length ? " · 已跳过不存在的文件 " + missing.join("、") + "，请在「账号与自动化」更新上下文文件" : ""));
   const tree = (await gitHere("ls-tree", "-r", "-l", base, "--", ...paths)).split("\n")
     .map((l) => /^100(?:644|755) blob \S+\s+(\d+)\t(.+)$/.exec(l)).filter((m) => m && within(m[2], paths)).slice(0, 3000)
     .map((m) => ({ path: m[2], bytes: Number(m[1]) }));
