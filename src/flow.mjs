@@ -260,7 +260,7 @@ export function validateCompletion(data, required, version) {
   });
 }
 const verdicts = ["FIX_REQUIRED", "INVALID_BUG", "TEST_CASE_INCORRECT", "ENVIRONMENT_ISSUE", "REQUIREMENT_AMBIGUOUS", "HUMAN_REVIEW_REQUIRED"];
-export async function triage({ flow, failure, ask, stage, finishStage, patch }) {
+export async function triage({ flow, failure, ask, stage, finishStage, patch, notes = [] }) {
   const data = flow.data(), cfg = flow.config, { bugs, bug, repeat } = registerBug(data, failure);
   const stalled = data.activeBug && !failure.progress ? (data.stalled ?? 0) + 1 : 0;
   flow.step("TRIAGE", { bugs, activeBug: bug.id, stalled });
@@ -274,10 +274,10 @@ export async function triage({ flow, failure, ask, stage, finishStage, patch }) 
     flow.step("ARBITRATION", { bugs });
     const id = stage("arbitrator", "独立仲裁", bug.id + " · " + bug.testId), req = data.requirements.at(-1);
     const answer = parseJSON(await ask(id, "arbitrator", "独立仲裁",
-      "Rule independently from the frozen requirement, bug history, diff and test results only; " +
+      "Rule independently from the frozen requirement, the client's notes (they win over the requirement), bug history, diff and test results only; " +
         'you may not change requirements, waive gates or add budget. Output only JSON {"decision":"' + verdicts.join("|") +
         '","reason":"evidence and recommended action, ≤300 Chinese characters"}',
-      { requirement: { brief: req?.brief, acceptance: req?.acceptance },
+      { requirement: { brief: req?.brief, acceptance: req?.acceptance }, ...(notes.length && { clientNotes: notes }),
         bug: { id: bug.id, kind: bug.kind, testId: bug.testId, retries: bug.retryCount, evidence: bug.evidence?.slice(-1500) },
         decisions: data.decisions.slice(-3).map((d) => d.decision + "：" + d.reason.slice(0, 200)), patch: patch?.slice(0, 6000) }));
     const { decision, reason } = answer ?? {};

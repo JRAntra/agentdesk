@@ -369,7 +369,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     (/(^|[./_-])(spec|tests?|__tests__|e2e|acceptance|verification|verify)([./_-]|$)/i.test(p) || entries.includes(p) || entries.includes("./" + p));
   const bullets = (v) => [].concat(v ?? []).map((x) => "- " + x).join("\n");
   // The client's latest notes (from 补充后重试) reach every member: the locked ruling alone left a clarification unread.
-  const notes = bullets(strings(job.messages, 30, 1).slice(-3));
+  const clientNotes = strings(job.messages, 30, 1).slice(-3), notes = bullets(clientNotes);
   const requirement = (r, extra = bullets(r?.dependencies ?? plan.dependencies)) =>
     "## 定案\n" + plan.brief + "\n## 验收标准\n" + bullets(r?.acceptance ?? plan.acceptance) + (extra ? "\n## 依赖与限制\n" + extra : "") +
     (notes ? "\n## 客户补充（与定案冲突时以此为准）\n" + notes : "");
@@ -453,7 +453,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     stageGate(testId, false, evidence);
     const progressed = data.bugs.some((b) => b.status === "OPEN" && passed.includes(b.testId));
     if (progressed) flow.update({ bugs: data.bugs.map((b) => (passed.includes(b.testId) ? { ...b, status: "VERIFIED", verifiedAt: codeVersion } : b)) });
-    const advice = await triage({ flow, ask, stage, finishStage, patch, failure: { kind: category, testId, component: paths[0], codeVersion,
+    const advice = await triage({ flow, ask, stage, finishStage, patch, notes: clientNotes, failure: { kind: category, testId, component: paths[0], codeVersion,
       progress: progressed, evidence, title: testId + " · " + evidence.slice(0, 120) } });
     feedback = problem + (advice ? "\n仲裁约束：" + advice : "");
     rejected = type === "rules" ? feedback : undefined;
