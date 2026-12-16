@@ -444,3 +444,11 @@ form label.permission{flex-direction:row;align-items:baseline;line-height:1.6}
 .consent .text-only .link{margin-left:6px}
 .consent .consent-files,.consent .consent-note{font-size:12px;opacity:.8}
 .chat-compose .consent{margin:10px 0}
+.task-line{display:flex;align-items:center;min-width:0}
+.task-line>.row{flex:1;min-width:0;border-bottom:0}
+.list>.task-line:not(:last-child){border-bottom:1px solid #eff2f7}
+.labels-line{background:#f2f5fa}
+.task-remove,.task-remove-slot{width:76px;margin-right:14px;flex-shrink:0}
+.task-remove{height:30px;padding:0 8px;font-size:12px;color:#b03939}
+.task-remove svg{width:14px}
+.task-remove:disabled{color:#8a95ab}

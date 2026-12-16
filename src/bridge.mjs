@@ -209,6 +209,44 @@ export function publish(path, event, { kind = "task", parentId, history = [], ex
   });
 }
 
+// Removing a task takes its own files and nothing else: tickets/<id>.json and checkpoints/<id>.json. Each file is first moved to a
+// hidden .tmp- name (skipped by readers and by .gitignore), so the removal can still be undone. commit() deletes the staged files
+// once the database has committed; rollback() puts them back. A failure while staging puts back what was already moved.
+export function stageRemoval(path, ids, { expectedProject, expectedAt = {} } = {}) {
+  const [p, d] = open(path, expectedProject), staged = [];
+  const rollback = () => {
+    for (const [file, tmp] of staged.splice(0).reverse()) try { if (!stat(file)) renameSync(tmp, file); } catch {}
+  };
+  const commit = () => {
+    for (const [, tmp] of staged.splice(0)) try { unlinkSync(tmp); } catch {}
+  };
+  if (!p) return { commit, rollback };
+  try {
+    for (const key of new Set(ids)) {
+      if (!id(key)) continue;
+      for (const part of ["tickets", "checkpoints"]) {
+        const dir = join(d, part), file = join(dir, key + ".json");
+        if (!stat(dir)) continue;
+        folder(dir);
+        if (!stat(file)) continue;
+        locked(file, () => {
+          if (part === "tickets") {
+            const t = ticket(file, p.id);
+            check(!expectedAt[key] || t.events.at(-1).at <= expectedAt[key], STALE);
+          } else envelope(file, p.id, part);
+          const tmp = join(dir, ".tmp-" + randomUUID());
+          renameSync(file, tmp);
+          staged.push([file, tmp]);
+        });
+      }
+    }
+  } catch (e) {
+    rollback();
+    throw e;
+  }
+  return { commit, rollback };
+}
+
 export const binding = (db, project) => db.prepare("SELECT bridgeId FROM projectLinks WHERE project=?").get(project)?.bridgeId;
 export function boundProject(db, project) {
   const key = binding(db, project), path = key && db.prepare("SELECT path FROM projects WHERE id=?").get(project)?.path;

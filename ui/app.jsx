@@ -2,10 +2,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { catalog, platforms, entryFor, resolveRoute, routingKey, approvedRoute, defaultAgents } from "../src/catalog.mjs";
+import { confirmRemoval, removal, removeConfirm } from "./remove.mjs";
 import {
   CircleDashed, Layers3, Gauge, LayoutDashboard, SquareKanban, Users, Activity, FileText, Plus, Search, Settings2, ChevronRight, ArrowRight,
   RefreshCw, SlidersHorizontal, Folder, FolderOpen, X, Check, Copy, Database, ArrowUpRight, CircleCheck, TriangleAlert, Loader, Pencil, Plug,
-  ClipboardCheck, Inbox, SquareStack, Sparkles, Asterisk, Hexagon, MessagesSquare, GitBranch, Mic, MicOff, Send, Bug, Scale, Coins, OctagonPause,
+  ClipboardCheck, Inbox, SquareStack, Sparkles, Asterisk, Hexagon, MessagesSquare, GitBranch, Mic, MicOff, Send, Bug, Scale, Coins, OctagonPause, Trash2,
 } from "lucide-react";
 import "./app.css";
 
@@ -17,6 +18,7 @@ const notes = ["", "查看任务进度、分配负责人和记录决策。", "�
   "管理本机各平台账号和当前项目的自动化权限。", "查看 .agentdesk/ 中的资料、工单与角色。", "和 TL 交流进度和代码现状，随时提交需求。", "追踪执行阶段、质量证据、决策与模型用量。"];
 const states = { todo: "待处理", running: "进行中", review: "待验收", blocked: "受阻", failed: "失败", done: "已完成" };
 const order = ["blocked", "failed", "review", "done", "running", "todo"];
+// Removal hints and the confirmed request live in ./remove.mjs. The backend decides whether a task may be removed.
 const pad = (n) => String(n).padStart(2, "0");
 const day = (at) => { const d = new Date(at); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
 const today = () => day(Date.now()), time = (at) => new Date(at).toTimeString().slice(0, 5);
@@ -662,7 +664,7 @@ function App() {
         go(1); if (root) show(root);
         return notify(action === "submitRequirement" ? "已提交给 TL" : "已重新提交");
       }
-      if (action !== "snapshot") { setModal(null); notify(action === "addTask" ? "已加入任务看板" : action === "saveAgent" ? "派工设置已保存，下次派工生效" : "已保存"); }
+      if (action !== "snapshot") { setModal(null); notify(action === "addTask" ? "已加入任务看板" : action === "removeTask" ? "已移除任务" : action === "saveAgent" ? "派工设置已保存，下次派工生效" : "已保存"); }
       if (action === "addTask") go(1);
       return res;
     } catch (e) {
@@ -689,10 +691,13 @@ function App() {
     const rows = daily.filter((e) => e.status === s);
     return rows.length ? ["", states[s] + "  " + rows.length, ...rows.map((e) => "• " + (e.title || e.task.title) + "（" + agent(e.agentId).name + "） " + e.message)] : [];
   })].join("\n");
-  const list = (rows, compact = false) => rows.length ? <div className={compact ? "list compact" : "list"}>{rows.map((t) =>
-    <button key={t.id} className="row" onClick={() => show(t)}><span className="ellipsis" title={t.title}>{t.title}{!compact && <FlowTag flow={flowFor(t)} agent={agent} />}</span>
+  const removeButton = (t) => { const r = removal(t); return <button type="button" className="btn task-remove" disabled={busy || !r.allowed} title={r.hint}
+    aria-label={r.hint + " · " + t.title} onClick={() => open("removeTask", t)}><Trash2 />移除</button>; };
+  const taskRow = (t, compact) => <button key={t.id} className="row" onClick={() => show(t)}><span className="ellipsis" title={t.title}>{t.title}{!compact && <FlowTag flow={flowFor(t)} agent={agent} />}</span>
       <span className="owner"><Avatar agent={{ provider: t.provider ?? (t.events[0]?.kind === "snapshot" ? undefined : agent(t.agentId).provider) }} /><span className="ellipsis">{agent(t.agentId).name}</span></span>
-      <Status s={t.status} /><time>{stamp(t.updatedAt)}</time>{!compact && <ChevronRight />}</button>)}</div>
+      <Status s={t.status} /><time>{stamp(t.updatedAt)}</time>{!compact && <ChevronRight />}</button>;
+  const list = (rows, compact = false) => rows.length ? <div className={compact ? "list compact" : "list"}>{rows.map((t) => compact ? taskRow(t, true)
+    : <div key={t.id} className="task-line">{taskRow(t, false)}{removeButton(t)}</div>)}</div>
     : <Empty>{tasks.length ? "没有匹配的任务" : "点击「提需求」让团队自动处理，或用「新建任务」手动记录。"}</Empty>;
   const timeline = (rows, mode = "all") => rows.length ? <div className={"timeline " + mode}>{rows.map((e, i) => {
     const short = mode === "short", detail = mode === "detail", Tag = detail ? "div" : "button";
@@ -781,6 +786,18 @@ function App() {
         <label className="permission"><input type="checkbox" required />我已核对并脱敏，同意分享</label>{error && <div role="alert">{error}</div>}
         <footer><button type="button" className="btn" onClick={close}>取消</button><button className="btn primary" disabled={busy || !local.length || !p.bridge?.id || !!p.bridge.warning}>确认分享</button></footer></form></Dialog>;
     }
+    if (type === "removeTask") {
+      // Always the task whose button opened the dialog (modal.item), looked up by id in the latest poll.
+      // Cancel only closes the dialog. Only the confirm button sends a request.
+      const current = tasks.find((x) => x.id === t.id) ?? t, r = removal(current);
+      return <Dialog title="移除任务" close={close}><form onSubmit={(e) => { e.preventDefault(); confirmRemoval({ task: current, projectId: p.id, busy, run }); }}>
+        <p>{removeConfirm}</p>
+        <div className="intake-note"><b>{current.title}</b><p>将删除本机数据库中该任务的记录、子任务、派工授权和执行记录{current.shared ? "，以及 .agentdesk/ 中该任务自己的工单和检查点文件（按项目 Git 流程提交后，其他成员同步移除）" : ""}。模型用量记录会保留，成本统计不变。不会删除项目目录、工作区或其他文件。已删除的数据只能从既有备份恢复。</p></div>
+        {!r.allowed && <p className="setup-missing" role="status">{r.hint}</p>}
+        {error && <div role="alert">{error}</div>}
+        <footer><button type="button" className="btn" onClick={close}>取消</button>
+          <button className="btn primary" disabled={busy || !r.allowed}>{busy ? "正在移除…" : "确认移除"}</button></footer></form></Dialog>;
+    }
     if (type === "requirement") return requirementDialog(t);
     if (type === "task" && (t.isRequirement || t.parentId)) return requirementDialog(t, active || t);
     if (type === "project") return <Dialog title="添加项目" close={close} notice={toast}><AddProject run={run} busy={busy} error={error} setError={setError} close={close} current={p} projects={projects} /></Dialog>;
@@ -850,7 +867,8 @@ function App() {
             <select aria-label="状态" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">全部状态</option>
               {Object.entries(states).map(([s, n]) => <option key={s} value={s}>{n} ({counts[s]})</option>)}<option value="issues">受阻或失败</option></select>
             {filter(owner, setOwner)}<button className="link" onClick={() => go(1)}>清空筛选</button></div>
-            <div className="panel"><div className="row labels"><span>任务 · {filtered.length}</span><span>负责人</span><span>状态</span><span>最后更新</span></div>{list(filtered)}</div></>}
+            <div className="panel"><div className="task-line labels-line"><div className="row labels"><span>任务 · {filtered.length}</span><span>负责人</span><span>状态</span><span>最后更新</span></div>
+              <span className="task-remove-slot" aria-hidden="true" /></div>{list(filtered)}</div></>}
           {page === 2 && <>{teamGroups(agents).map(([name, note, members]) => <section className="team-group" key={name}><h2>{name}</h2>{note && <p>{note}</p>}
             <div className="team">{members.map(teamCard)}</div></section>)}{!agents.length && <Empty>请先添加一位成员</Empty>}</>}
           {page === 3 && <div className="panel padded"><div className="flex"><h2>{owner ? agent(owner).name : "全部动态"}</h2>{filter(owner, setOwner)}</div>

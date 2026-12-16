@@ -8,7 +8,7 @@ import { binding, boundProject, editProject, initialize, publish, readBridge, re
 import { accountStatus, addAccount, assertAccount, listAccounts, loginAccount } from "./accounts.mjs";
 import { catalog, defaultAgents, resolveRoute, routingKey } from "./catalog.mjs";
 import { accept, readFlow, saveGovernance, snapshotGovernance, syncFlow, validateCompletion } from "./flow.mjs";
-import { attachRequirements, cancelFeature, enqueue, kick, kickFailed, policyFor, recover, validatePolicy } from "./queue.mjs";
+import { attachRequirements, cancelFeature, enqueue, kick, kickFailed, policyFor, recover, removeTask, validatePolicy } from "./queue.mjs";
 import { sweepRuns, verifyWorkspace } from "./executor.mjs";
 import { chatFor, clearChat, codeAccess, finishChat, kickChat, noteRequirement, sendChat, setCodeAccess } from "./chat.mjs";
 import { advise, check as checkSetup, cloneRepo, inspectFolder, listRepos, runStep } from "./setup.mjs";
@@ -168,6 +168,7 @@ function execute(db, action, payload, dispatch) {
     case "cancelFeature": cancelFeature(db, p, payload.taskId); break;
     case "sendChat": dispatch.chat = sendChat(db, selected, payload); break;
     case "clearChat": clearChat(db, p); break;
+    case "removeTask": dispatch.files = removeTask(db, p, payload.id, tasks, link); break;
     case "setCodeAccess": setCodeAccess(db, p, payload.on); break;
     case "updateProject":
       selected.name = field(payload.name, 120);
@@ -242,6 +243,7 @@ function execute(db, action, payload, dispatch) {
   if (action !== "snapshot") {
     refresh();
     tasks = collect(db, p, false, tickets);
+    need(action !== "removeTask" || !tasks.some((t) => t.id === payload.id), "移除失败，请刷新后重试");
   }
   return { projects, project: { ...selected, agents, bridge, governance: snapshotGovernance(db, selected, !!link), automation: policyFor(db, p) },
     tasks, chat: chatFor(db, p), codeAccess: codeAccess(db, p) };
@@ -278,6 +280,10 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
       throw error;
     }
   }
+  // removeTask takes { project, id } and runs in the IMMEDIATE transaction below. It never uses rm.
+  // In a project linked to .agentdesk/ it also stages the task's own ticket and checkpoint files: they are deleted after the
+  // commit and put back if the transaction fails. No other file on disk is touched.
+  if (action === "removeTask") payload = { id: payload.id, projectId: field(payload.project, 20) };
   if (action === "pending" || action === "projectContext") {
     field(payload.projectId, 20);
     try {
@@ -287,7 +293,17 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
     }
   }
   open();
-  const dispatch = {}, result = tx((db) => execute(db, action, payload, dispatch), action === "snapshot" ? "READ" : "IMMEDIATE"), p = result.project?.id;
+  const dispatch = {};
+  let result;
+  try {
+    result = tx((db) => execute(db, action, payload, dispatch), action === "snapshot" ? "READ" : "IMMEDIATE");
+  } catch (error) {
+    dispatch.files?.rollback();
+    throw error;
+  }
+  // Files staged by removeTask are deleted only now that the database has committed.
+  dispatch.files?.commit();
+  const p = result.project?.id;
   try {
     if (dispatch.chat) chat(p, dispatch.chat);
     if (dispatch.id) startWorker(p, dispatch.id);

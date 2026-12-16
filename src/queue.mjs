@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { ID, UUID, check, clean, detach, eventTitle, optionalEffort, projectId as identify, safePath, sensitive, within } from "./util.mjs";
 import { tx } from "./db.mjs";
-import { boundProject, publish } from "./bridge.mjs";
+import { boundProject, publish, stageRemoval } from "./bridge.mjs";
 import { activate, checkpoint, planFeature, readFlow, resumeTask, syncFlow } from "./flow.mjs";
 import { routesFor } from "./llm.mjs";
 
@@ -249,4 +249,39 @@ export function cancelFeature(db, p, id) {
   end(db, row, "failed", "客户已取消");
   checkpoint(db, p, id, "cancelled", "客户已取消");
   syncFlow(db, p, id);
+}
+// Board removal is a hard delete. It runs inside apply's IMMEDIATE transaction, so the state check and the deletes happen
+// together and a worker cannot claim the task in between. Any failure rolls back the whole removal.
+// Rows tied to the task and deleted here, all scoped to (project,id): requirements (the task and its subtasks), permits, flows3,
+// changes (task) and the chat cards that point at the requirement (chats.kind='requirement', ref = id).
+// ledger3 is kept: each row is billed model usage with its own id, so cost history and the project budgets and limits built from
+// it stay intact after a removal. Removing a task never lowers recorded spend.
+// Other tables are per project (projects, projectLinks, automation, chatPrefs, limits3) or keyed by their own id (chat messages,
+// ledger3 usage), so they hold no row to delete for a single task.
+// In a project linked to .agentdesk/ the task's own files go as well (client decision): tickets/<id>.json of the task and its
+// subtasks, and checkpoints/<id>.json. Otherwise the ticket would bring the task back on the next read. They are staged after the
+// rows are deleted, removed once the transaction commits and put back if it rolls back (stageRemoval in bridge.mjs, apply in
+// store.mjs). Project folders, workspaces and every other file, in .agentdesk/ or elsewhere, stay where they are.
+// Read-only shared history (a requirement or subtask with a ticket, executed elsewhere, no local execution) is refused: the same
+// rule keeps it from being edited here.
+export const removeBlocked = "任务正在执行，请先停止后再移除";
+export const removeReadOnly = "共享历史记录只读，无法移除：该需求在别处执行，本机没有执行记录";
+export function removeTask(db, p, id, tasks = [], link) {
+  check(typeof id === "string" && ID.test(id) && !sensitive.test(id), "任务 ID 格式无效");
+  const task = tasks.find((t) => t.id === id), row = get(db, p, id), root = row?.parent ? get(db, p, row.parent) : undefined;
+  check(task || row || db.prepare("SELECT 1 FROM changes WHERE project=? AND task=? LIMIT 1").get(p, id), "任务不存在");
+  const children = row && !row.parent ? db.prepare("SELECT * FROM requirements WHERE project=? AND parent=?").all(p, id) : [];
+  const subtasks = tasks.filter((t) => t.parentId === id), ids = [...new Set([id, ...children.map((c) => c.id), ...subtasks.map((t) => t.id)])];
+  const live = (r) => !!r && (["queued", "running"].includes(r.state) || r.token != null);
+  check(![task, ...subtasks].some((t) => t?.status === "running") && ![row, root, ...children].some(live), removeBlocked);
+  const readOnly = (t) => !!t?.shared && !!(t.isRequirement || t.parentId) && !t.localExecution;
+  check(![task, ...subtasks].some(readOnly), removeReadOnly);
+  for (const x of ids)
+    for (const sql of ["DELETE FROM requirements WHERE project=? AND id=?", "DELETE FROM permits WHERE project=? AND id=?",
+      "DELETE FROM flows3 WHERE project=? AND id=?", "DELETE FROM changes WHERE project=? AND task=?"]) db.prepare(sql).run(p, x);
+  db.prepare("DELETE FROM chats WHERE project=? AND kind='requirement' AND ref=?").run(p, id);
+  check(!get(db, p, id), "移除失败，请刷新后重试");
+  if (!link) return undefined;
+  const expectedAt = Object.fromEntries([task, ...subtasks].filter((t) => t?.shared).map((t) => [t.id, t.updatedAt]));
+  return stageRemoval(link.path, ids, { expectedProject: link.expectedProject, expectedAt });
 }
