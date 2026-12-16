@@ -9,7 +9,8 @@ export const defaults = Object.freeze({
   maxDesigns: 2, maxUSD: 0, usdPerMillion: 0, economy: 1,
 });
 export const sizes = { bug: 20000, ui: 60000, api: 80000, feature: 100000, complex: 200000, design: 60000, refactor: 100000 };
-const reserves = { fullstack: 8000, refactor: 8000, architect: 4000, arbitrator: 1500, review: 2000, tester: 2000 };
+// Output reserved per role, thinking included: a developer answer measured 26,469 output tokens, 20,390 of them thinking.
+const reserves = { fullstack: 24000, refactor: 24000, architect: 4000, arbitrator: 1500, review: 2000, tester: 2000 };
 export const outputReserve = (role) => reserves[role] ?? 4000;
 const fmt = (n) => Math.round(n).toLocaleString("en-US"), stop = (reason) => check(false, reason);
 const tighten = (c, k, v) => (c[k] = Math.min(c[k] || Infinity, v));
@@ -176,7 +177,9 @@ export function settleUsage(r, tokens) {
     if (!f) return;
     f.tokens += amount - row.tokens;
     const l = r.limits ?? f.config, t = usage(db, r.p, r.feature, row.role, row.bug);
-    if (amount > l.requestTokens || t.agent > l.agentTokens || (row.bug && t.perBug > l.bugTokens) ||
+    // The per-request limit is enforced before sending. Afterwards only running totals count: output and thinking length
+    // cannot be known up front, and stopping here threw away an answer already paid for.
+    if (t.agent > l.agentTokens || (row.bug && t.perBug > l.bugTokens) ||
       (l.projectTokens && t.total >= l.projectTokens * 0.95)) f.exhausted = "用量超出执行预算，暂停交付";
     if (f.tokens >= l.featureTokens * 0.95) f.exhausted = "需求预算不足，已保存执行记录";
     if (l.maxUSD && t.usd >= l.maxUSD * 0.95) f.exhausted = "费用预算耗尽";
