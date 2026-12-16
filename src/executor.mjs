@@ -224,6 +224,7 @@ const DEV = 'JSON only: {"edits":[{"path":"existing file","old":"exact current t
   "old: verbatim and unique, within one excerpt (never across 「⋯ 省略 ⋯」); edits apply in order; （片段） files are never rewritten whole. New files only inside 授权路径. " +
   "Change only shown files, as decided: no deletions, config, commands or claims of execution. With 反馈, fix only that. " +
   'If code you must change is in an omitted part, return {"edits":[],"files":[],"need":["file path from 目录 or exact code name to show"]} instead of guessing.';
+export function resolveRequestedFiles(need, tree) { const paths = tree.map((t) => t.path); return [...new Set(need.flatMap((w) => { const names = (w.match(/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+/g) ?? []).filter((name) => !name.includes("/")); return paths.filter((p) => (p.includes("/") && w.includes(p)) || names.some((name) => p.split("/").at(-1) === name && paths.filter((q) => q.split("/").at(-1) === name).length === 1)); }))]; }
 async function runJob({ job, policy, signal, ask, guard, progress, stage, finishStage }, deps, run) {
   const { flow } = run, { config } = flow, { level, paths, files } = policy, { size } = flow.data();
   const locked = flow.data().requirements.at(-1), previous = locked && flow.data();
@@ -260,6 +261,10 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     progress("独立副本 " + cwd + " · 分支 " + branch);
   }
   const base = await gitLine("rev-parse", "HEAD");
+  if (level >= 3 && !policy.image && !process.env.AGENT_DESK_TEST_IMAGE && (await kind(cwd, "package.json")) === "file") {
+    const pkg = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
+    check(!["dependencies", "devDependencies"].some(k => Object.keys(pkg[k] ?? {}).length), "项目声明了依赖，但未配置项目测试镜像。请先构建并选择匹配锁文件的测试镜像。");
+  }
   if (locked) check(base === locked.base, "基线已变化，不能复用旧验收标准");
 
   // Files keep their full text; each call shows them whole, excerpted or outlined.
@@ -486,7 +491,7 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     if (!proposed.length && need.length && materialAsks < 2) {
       materialAsks++;
       // Requests are often sentences ("ui/app.jsx (the card render)…"): pick out known paths and code names.
-      const files = [...new Set(need.flatMap((w) => tree.filter((t) => w.includes(t.path)).map((t) => t.path)))];
+      const files = resolveRequestedFiles(need, tree);
       for (const path of files.filter((f) => !context.some((c) => c.path === f))) {
         guard();
         const problem = await read(path);
@@ -494,10 +499,12 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
       }
       const terms = [...new Set(need.flatMap((w) => [...codeTerms(w), ...(w.match(/\b[A-Za-z_$][\w$]{3,40}\b/g) ?? [])]
         .filter((t) => !files.some((f) => f.includes(t)) && !/^(the|and|for|with|only|must|where|after|that|this|from|existing|definition|call|signature|render|modified|verify|maps|values|task|card|board|snapshot|refresh)$/i.test(t))))].slice(0, 20);
-      for (const f of context) if (files.includes(f.path) || terms.some((t) => f.text.includes(t))) requested.add(f.path);
+      const supplied = context.filter((f) => files.includes(f.path) || terms.some((t) => f.text.includes(t)));
+      if (!supplied.length) return retry("开发成员请求补充材料：" + need.slice(0, 8).join("、") + "；未找到授权且可读取的匹配文件，请检查仓库相对路径和授权范围。", "rules");
+      for (const f of supplied) requested.add(f.path);
       focus = [...new Set([...terms, ...focus])].slice(0, 60);
       flow.update({ requested: { files: [...requested], terms: [...new Set([...terms, ...asked.terms])].slice(0, 40) } });
-      progress("开发成员请求补充材料：" + need.slice(0, 8).join("、") + "，已补充并重新派工（不计修复轮）");
+      progress("开发成员请求补充材料：" + need.slice(0, 8).join("、") + "；已匹配 " + supplied.map((f) => f.path).join("、") + " 并重新派工（不计修复轮）");
       return develop(round);
     }
     if (!proposed.length) return retry("上一轮没有给出任何修改：edits 和 files 都为空。请按定案给出实际的代码修改，严格使用 " +
@@ -551,10 +558,25 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
     verifyWorkspace(flow.data(), signal);
     if (level >= 3) {
       tester ??= stage("tester", "独立验收测试", plan.brief);
-      const t = await decide(tester, "tester", "独立验收测试",
-        'From the locked acceptance, frozen diff and real container records only, check coverage, repro and regression per criterion; missing evidence means fail; never claim you ran tests. JSON {"pass":true,"evidence":"evidence or repro steps, in Chinese"}.',
-        requirement(spec) + "\n## 容器记录\n" + gates() + "\n## 冻结差异\n" + patch, ["pass", "evidence", 2500], { brief: "独立测试" }, 1);
-      check(t, "缺少测试员结论");
+      // Only explicitly configured, frozen baseline test sources augment container records.
+    const testSources = context.filter((f) => frozen.includes(f.path));
+    const testerMaterial = fit((cap) => {
+      let left = Math.min(cap, 6000);
+      const sources = [];
+      for (const f of testSources) {
+        if (left <= 0) break;
+        const content = f.text.slice(0, left);
+        sources.push({ path: f.path, content, excerpt: content.length < f.text.length });
+        left -= content.length;
+      }
+      return requirement(spec) + "\n## 容器记录\n" + gates() +
+        (sources.length ? "\n## 授权基线测试源码（是否运行以容器记录为准）\n" + blocks(sources) : "") +
+        "\n## 冻结差异\n" + patch;
+    }, "tester").text;
+    const t = await decide(tester, "tester", "独立验收测试",
+      'From the locked acceptance, frozen diff, authorized baseline test sources and real container records only, check coverage, repro and regression per criterion. Source alone does not prove execution; correlate with the container record. Missing evidence means fail; never claim you ran tests. JSON {"pass":true,"evidence":"evidence or repro steps, in Chinese"}.',
+      testerMaterial, ["pass", "evidence", 2500], { brief: "独立测试" }, 1);
+    check(t, "缺少测试员结论");
       if (!t.pass) return retry(t.evidence, "tester");
       stageGate("tester", true, t.evidence);
     }

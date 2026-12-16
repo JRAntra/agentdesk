@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "42d960c2-129e-425c-a91e-108f5c940def",
+  "section": "checkpoints",
+  "updatedAt": "2026-12-16T21:59:21.105Z",
+  "data": {
+    "phase": "BLOCKED",
+    "delivery": "",
+    "title": "在任务看板添加多选功能 以便于一次性选多个任务进行编辑",
+    "repairs": 0,
+    "codeVersion": ""
+  }
+}

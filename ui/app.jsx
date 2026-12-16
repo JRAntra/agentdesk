@@ -708,7 +708,7 @@ function App() {
       {!short && <small>{[e.kind !== "manual" && e.model && (e.kind === "dispatch_started" ? "请求模型 " : "") + e.model, usage(e)].filter(Boolean).join("  ·  ")}</small>}
       {!short && <EventEffort event={e} />}</div></Tag>;
   })}</div> : <Empty>暂无活动记录</Empty>;
-  const nav = (n) => { const [name, Icon] = pages[n]; return <button key={n} className={"nav " + (page === n ? "active" : "")} onClick={() => go(n)}><Icon />{name}</button>; };
+  const nav = (n) => { const [name, Icon] = pages[n]; return <button key={n} className={"nav " + (page === n ? "active" : "")} onClick={() => go(n)}><Icon />{n === 9 ? "PM 对话" : name}</button>; };
   const people = (all = false, id) => [...(all ? [<option key="all" value="">全部成员</option>] : []),
     ...[...new Set([...agents.map((a) => a.id), ...(id ? [id] : []), ...(all ? [...tasks, ...events].map((x) => x.agentId) : [])])].map((x) => <option key={x} value={x}>{agent(x).name}</option>)];
   const ready = () => activeRoute(agent("tl")) && agents.some((a) => a.id !== "tl" && activeRoute(a));

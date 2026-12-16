@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "2489b31c-d5e1-4f25-9498-97c7815d0586",
+  "section": "bugs",
+  "updatedAt": "2026-12-16T18:56:31.313Z",
+  "data": [
+    {
+      "id": "BUG-1",
+      "kind": "implementation",
+      "status": "OPEN",
+      "fingerprint": "c6563bbd754d6fa0bbea9efadcba6b5cb2b07f2f0266f1fdcb4bee61d0910297",
+      "codeVersion": "f6912dc4c27128e210288e23e214994fa43fad1e",
+      "retryCount": 2,
+      "noProgressCount": 2,
+      "requirementVersion": 1,
+      "arbitrationCount": 1
+    }
+  ]
+}

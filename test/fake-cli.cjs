@@ -19,7 +19,8 @@ const [kind, answer] = has("AGENTDESK_CHAT") ? (has("AGENTDESK_LOOKUP") && has("
     : ["chat", "keep 在 src/app.js 第 2 行。\n" + (has("加一个") ? 'AGENTDESK_REQUIREMENT {"title":"导出日报","description":"导出 CSV"}' : "")])
   : has("AGENTDESK_PLAN") ? ["plan", json({ summary: "拆分", tasks: [{ role: "fullstack", title: "实现", brief: "实现筛选" }, { role: "review", title: "审查", brief: "核对" }] })]
   : has("AGENTDESK_SUMMARY") ? ["summary", "已完成方案与审查。"]
-  : has('"edits"') ? ["dev", json({ edits: [count("dev") ? { path: "src/app.js", old: "const shown = 80;", new: "const shown = 81;" } : { path: "src/app.js", old: "const keep = 300;", new: "const keep = 301;" }], files: [] })]
+  : has('"edits"') && fs.existsSync(log + ".material-mode") && count("material") === 0 ? ["dev", json({ edits: [], files: [], need: ["app.js"] })]
+    : has('"edits"') ? ["dev", json({ edits: [count("dev") ? { path: "src/app.js", old: "const shown = 80;", new: "const shown = 81;" } : { path: "src/app.js", old: "const keep = 300;", new: "const keep = 301;" }], files: [] })]
   : has('"approved"') ? ["validate", json({ approved: true, summary: "通过" })]
   : has('"suggestions"') ? ["review", json({ pass: true, evidence: "无回归", suggestions: ["补注释"] })]
   : has('"pass"') ? ["tester", json({ pass: true, evidence: "覆盖两项" })]

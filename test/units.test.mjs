@@ -8,7 +8,7 @@ import { clip, listing, parseJSON, within } from "../src/util.mjs";
 import { approvedRoute, defaultAgents, entryFor } from "../src/catalog.mjs";
 import { pack, prompt } from "../src/llm.mjs";
 import { digestTasks, excerpt, parseLookup, parseReply, terms } from "../src/chat.mjs";
-import { ChangeRejected, codeTerms, excerptFile, outline, testSummary, writeChanges } from "../src/executor.mjs";
+import { ChangeRejected, codeTerms, excerptFile, outline, testSummary, writeChanges, resolveRequestedFiles } from "../src/executor.mjs";
 
 test("util helpers", () => {
   assert.deepEqual(parseJSON('说明 ```json\n{"a":1}\n``` 结束'), { a: 1 });
@@ -70,4 +70,14 @@ test("testSummary lists counts and each case from TAP output", () => {
     "ok 3 - later # SKIP not ready\nok 4 - test/remove.test.mjs\n1..4\n# tests 4\n# pass 2\n# fail 1\n# skipped 1\n";
   assert.equal(testSummary(tap), "tests 4 · pass 2 · fail 1 · skipped 1\n✓ removes a queued task\n✗ refuses a running task\n    ✓ inner check\n○ later");
   assert.equal(testSummary(""), "");
+});
+test("material requests resolve only unique authorized filenames", () => {
+  const tree = [{ path: "ui/app.jsx" }, { path: "src/other.mjs" }];
+  assert.deepEqual(resolveRequestedFiles(["请提供 app.jsx"], tree), ["ui/app.jsx"]);
+  assert.deepEqual(resolveRequestedFiles(["请提供 ui/app.jsx"], tree), ["ui/app.jsx"]);
+  assert.deepEqual(resolveRequestedFiles(["请提供 missing/app.jsx"], tree), []);
+  const ambiguous = [...tree, { path: "src/app.jsx" }];
+  assert.deepEqual(resolveRequestedFiles(["请提供 app.jsx"], ambiguous), []);
+  assert.deepEqual(resolveRequestedFiles(["请提供 src/app.jsx"], ambiguous), ["src/app.jsx"]);
+  assert.deepEqual(resolveRequestedFiles(["no match"], tree), []);
 });
