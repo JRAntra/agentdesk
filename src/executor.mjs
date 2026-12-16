@@ -8,7 +8,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } fro
 import { setTimeout as sleep } from "node:timers/promises";
 import { check, digest, estimateTokens, home, listing, parseJSON, sensitive, toolPath, within } from "./util.mjs";
 import { pack } from "./llm.mjs";
-import { addGate, defaults as limits, getFlow, outputReserve, sizes, triage, validateCompletion } from "./flow.mjs";
+import { addGate, defaults as limits, getFlow, memberUsage, outputReserve, sizes, triage, validateCompletion } from "./flow.mjs";
 
 const exec = promisify(execFile);
 const defaultImage = process.env.AGENT_DESK_TEST_IMAGE || "node:22-bookworm-slim";
@@ -393,7 +393,9 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
         (frozen.length ? "\n以下文件由测试流程执行，只读：" + frozen.join("、") : "")].filter(Boolean).join("\n");
   };
   // A development round plus verification must fit the budget, or stop before spending.
-  const { featureTokens: budget, agentTokens } = config, { tokens = 0 } = flow.data(), perAgent = agentTokens * 0.95;
+  const { featureTokens: budget, agentTokens } = config, { tokens = 0 } = flow.data();
+  // What the developer has left on this requirement, not its whole allowance: earlier rounds count.
+  const perAgent = Math.max(0, agentTokens * 0.95 - memberUsage(job.projectId, job.id, size === "refactor" ? "refactor" : "fullstack"));
   const checks = ["review", "tl", ...(level >= 3 ? ["tester"] : [])].reduce((sum, role) => sum + estimate("x".repeat(9000), role), 0);
   const left = Math.max(0, Math.floor(budget * 0.95 - tokens)), share = (n) => Math.min(Math.floor((left - n * checks) / n), Math.floor(perAgent / n));
   const developTarget = Math.min(Math.floor(requestLimit * 0.9), Math.max(share(2), Math.min(share(1), 20000)));
@@ -401,7 +403,8 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const round = developCall + checks, agentRounds = Math.floor(perAgent / developCall), rounds = Math.min(Math.floor(left / round), agentRounds);
   const excerpts = shown.filter((f) => f.excerpt).map((f) => f.path);
   progress("预计每轮开发与核验约 " + num(round) + " Token，需求剩余 " + num(left) + " Token，约可完成 " + rounds + " 轮" + (excerpts.length ? " · 只发送相关片段：" + excerpts.join("、") : ""));
-  check(agentRounds >= 1, "每轮开发约 " + num(developCall) + " Token，超过单个成员上限 " + num(agentTokens) + "。请调高单个 Agent 上限或拆分需求");
+  check(agentRounds >= 1, "每轮开发约 " + num(developCall) + " Token，开发成员剩余 " + num(perAgent) + "（单个 Agent 上限 " + num(agentTokens) +
+    "）。请在「执行治理」调高单个 Agent 上限或拆分需求");
   if (rounds < 1) {
     const recommend = tokens + round * 3, unit = (budget * 100000) / (sizes[size] ?? 100000);
     const names = { feature: "一般功能", api: "API 功能", refactor: "等价重构", complex: "复杂功能" };

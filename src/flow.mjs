@@ -138,6 +138,8 @@ export function getFlow(job) {
 const usage = (db, p, f, r, b) => db.prepare(`SELECT total(tokens) total, total(tokens) FILTER (WHERE feature=:f) spent,
   total(tokens) FILTER (WHERE feature=:f AND role=:r) agent, total(tokens) FILTER (WHERE feature=:f AND bug=:b) perBug,
   total(cost) FILTER (WHERE feature=:f) usd, count(*) FILTER (WHERE feature=:f) calls FROM ledger3 WHERE project=:p`).get({ p, f, r, b });
+// Tokens one role has used on a requirement, for forecasts.
+export const memberUsage = (project, feature, role) => tx((db) => usage(db, project, feature, role, "").agent, "READ");
 export function reserveBudget(path, job, feature, role, route, prompt) {
   const p = projectId(path), id = randomUUID();
   const result = tx((db) => {
