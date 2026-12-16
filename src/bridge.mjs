@@ -79,7 +79,7 @@ const starter = {
   "docs/agent-tasks.md": "# Agent Task · v1\n\n状态：todo → running → review → done；blocked 等待决定，failed 记录失败。独立审查与验收前不能标记完成。每张工单位于 tickets/<id>.json，保留事件并同步末条状态。不得写入密钥、个人信息、模型原始内容或本机路径。\n",
   ".gitignore": ".lock-*\n.tmp-*\nlocal/\n.DS_Store\n",
   "governance.yaml": "# AgentDesk Bridge v2. Optional numeric ceilings, one key per line.\n" +
-    "# Local permissions and stricter limits always take precedence.\n# maxCalls: 25\n# maxMinutes: 30\n# maxRepairs: 5\n",
+    "# Local permissions and stricter limits always take precedence.\n# maxCalls: 60\n# maxMinutes: 90\n# maxRepairs: 5\n",
 };
 export function initialize(path, name, agents) {
   const [p, d] = open(path);

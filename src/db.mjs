@@ -35,8 +35,12 @@ export function connect() {
   try {
     db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;" + schema);
     // v1: the default task budget rose from 100,000 to 600,000 Token; saved settings still on the old default follow it.
-    if (db.prepare("PRAGMA user_version").get().user_version < 1)
-      db.exec(`UPDATE limits3 SET json=json_set(json,'$.featureTokens',600000) WHERE json_extract(json,'$.featureTokens')=100000; PRAGMA user_version=1`);
+    // v2: the per-agent, per-request, call and time limits rose with it.
+    const version = db.prepare("PRAGMA user_version").get().user_version;
+    const raise = (key, from, to) => `UPDATE limits3 SET json=json_set(json,'$.${key}',${to}) WHERE json_extract(json,'$.${key}')=${from};`;
+    if (version < 1) db.exec(raise("featureTokens", 100000, 600000));
+    if (version < 2) db.exec(raise("agentTokens", 80000, 400000) + raise("requestTokens", 60000, 120000) +
+      raise("maxCalls", 25, 60) + raise("maxMinutes", 30, 90) + "PRAGMA user_version=2");
     db.exec("COMMIT");
   } catch (e) {
     db.close();
