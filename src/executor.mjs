@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { check, digest, estimateTokens, home, listing, parseJSON, sensitive, toolPath, within } from "./util.mjs";
+import { check, clip, digest, estimateTokens, home, listing, parseJSON, sensitive, toolPath, within } from "./util.mjs";
 import { pack } from "./llm.mjs";
 import { addGate, defaults as limits, getFlow, memberUsage, outputReserve, sizes, triage, validateCompletion } from "./flow.mjs";
 
@@ -462,7 +462,8 @@ async function runJob({ job, policy, signal, ask, guard, progress, stage, finish
   const decide = async (id, role, title, task, material, [flag, field, max], opts, tries = 2) => {
     for (let i = 0; i < tries; i++) {
       const a = parseJSON(await ask(id, role, title, task, material, opts));
-      if (typeof a?.[flag] === "boolean" && typeof a[field] === "string" && a[field].trim() && a[field].length <= max) return a;
+      // An over-long explanation is clipped, not discarded: the verdict was paid for and is still valid.
+      if (typeof a?.[flag] === "boolean" && typeof a[field] === "string" && a[field].trim()) return { ...a, [field]: clip(a[field].trim(), max) };
     }
   };
   const gates = () => (flow.data().gates ?? []).filter((g) => g.name !== "implementation")
