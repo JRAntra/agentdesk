@@ -47,6 +47,11 @@ plutil -insert LSMinimumSystemVersion -string 11.0 "$plist"
 plutil -insert NSHighResolutionCapable -bool YES "$plist"
 plutil -insert NSMicrophoneUsageDescription -string "Dictate messages to the project Tech Leader." "$plist"
 plutil -insert NSSpeechRecognitionUsageDescription -string "Convert your dictated messages to text before you send them." "$plist"
+folder_reason="AgentDesk reads and updates the project folders you add."
+for key in NSDocumentsFolderUsageDescription NSDesktopFolderUsageDescription NSDownloadsFolderUsageDescription \
+    NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription; do
+    plutil -insert "$key" -string "$folder_reason" "$plist"
+done
 if [[ -f "$dist/AgentDesk.icns" ]]; then
     cp "$dist/AgentDesk.icns" "$contents/Resources/AgentDesk.icns"
 else
@@ -59,8 +64,22 @@ swiftc -O -module-cache-path "$staging/ModuleCache" -target "$(uname -m)-apple-m
 
 "$contents/Helpers/node" --version >/dev/null
 plutil -lint "$plist"
-codesign --force --sign - "$contents/Helpers/node"
-codesign --force --sign - "$app"
+# macOS remembers folder permissions per code signature. An ad-hoc signature changes on every build,
+# so each new build asks again; a stable identity keeps the permission across builds.
+identity="${AGENT_DESK_SIGN_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+    for candidate in "AgentDesk Local" "Apple Development" "Developer ID Application"; do
+        identity="$(security find-identity -p codesigning 2>/dev/null | grep -F "\"$candidate" | head -n 1 | sed -E 's/^ *[0-9]+\) ([0-9A-F]{40}) .*/\1/')" || true
+        [[ -n "$identity" ]] && break
+    done
+fi
+if [[ -z "$identity" ]]; then
+    identity="-"
+    printf 'Warning: no code-signing identity found; signing ad hoc. macOS will ask for folder access again after each build.\n' >&2
+    printf '         Run "bash mac/identity.sh" once to create a local identity.\n' >&2
+fi
+codesign --force --sign "$identity" --identifier com.jrantra.agentdesk.node "$contents/Helpers/node"
+codesign --force --sign "$identity" --identifier com.jrantra.agentdesk "$app"
 codesign --verify --deep --strict "$app"
 if [[ -e "$dist/AgentDesk.app" ]]; then
     mv "$dist/AgentDesk.app" "$staging/previous.app"

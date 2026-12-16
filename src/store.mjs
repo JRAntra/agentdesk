@@ -101,11 +101,27 @@ function collect(db, p, pendingOnly, tickets = []) {
   }
   return sorted();
 }
+// macOS shows a folder-access prompt each time a blocked folder is touched; after a refusal, wait before trying again.
+const denied = new Map(), DENIED_RETRY = 60000;
+const blocked = (e) => ["EPERM", "EACCES"].includes(e?.code);
+const deniedWarning = (path) => `没有访问项目文件夹的权限：${path}。请在“系统设置 → 隐私与安全性 → 文件和文件夹”中允许 AgentDesk，或把项目移出“文稿/桌面/下载”，约 1 分钟后自动重试`;
+function guarded(path, read) {
+  if (denied.get(path) > Date.now()) { const e = Error(deniedWarning(path)); e.code = "EPERM"; throw e; }
+  try {
+    const result = read();
+    denied.delete(path);
+    return result;
+  } catch (e) {
+    if (blocked(e)) denied.set(path, Date.now() + DENIED_RETRY);
+    throw e;
+  }
+}
 export function tasksFor(db, { id }) {
   let tickets;
   try {
-    const link = boundProject(db, id);
-    if (link) tickets = readBridge(link.path, { ticketsOnly: true }).tickets;
+    const path = db.prepare("SELECT path FROM projects WHERE id=?").get(id)?.path;
+    const link = path && guarded(path, () => boundProject(db, id));
+    if (link) tickets = guarded(link.path, () => readBridge(link.path, { ticketsOnly: true })).tickets;
   } catch {}
   return collect(db, id, false, tickets);
 }
@@ -126,16 +142,17 @@ function execute(db, action, payload, dispatch) {
     return readDocument(bound.path, payload.path, payload.linked === true);
   }
   const refresh = () => {
-    if ((link = boundProject(db, p))) {
-      ({ bridge, tickets } = readBridge(link.path, { ticketsOnly: action === "pending" }));
+    if ((link = guarded(selected.path, () => boundProject(db, p)))) {
+      ({ bridge, tickets } = guarded(link.path, () => readBridge(link.path, { ticketsOnly: action === "pending" })));
       selected.name = bridge.name;
     }
   };
   try {
     refresh();
   } catch (e) {
-    if (action !== "snapshot") throw e;
-    bridge = { warning: "项目资料暂不可用，请检查清单、权限、路径或 Git 冲突", documents: [], roles: [] };
+    if (action !== "snapshot") throw blocked(e) ? Error(deniedWarning(selected.path)) : e;
+    if (blocked(e)) bridge = { warning: deniedWarning(selected.path), documents: [], roles: [] };
+    else bridge = { warning: "项目资料暂不可用，请检查清单、权限、路径或 Git 冲突", documents: [], roles: [] };
   }
   let tasks = collect(db, p, action === "pending", tickets);
   const saveRow = (row, old) => {
