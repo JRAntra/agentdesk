@@ -8,7 +8,7 @@ import { clip, listing, parseJSON, within } from "../src/util.mjs";
 import { approvedRoute, defaultAgents, entryFor } from "../src/catalog.mjs";
 import { pack, prompt } from "../src/llm.mjs";
 import { digestTasks, excerpt, parseLookup, parseReply, terms } from "../src/chat.mjs";
-import { ChangeRejected, codeTerms, excerptFile, outline, writeChanges } from "../src/executor.mjs";
+import { ChangeRejected, codeTerms, excerptFile, outline, testSummary, writeChanges } from "../src/executor.mjs";
 
 test("util helpers", () => {
   assert.deepEqual(parseJSON('说明 ```json\n{"a":1}\n``` 结束'), { a: 1 });
@@ -63,4 +63,11 @@ test("writeChanges applies exact edits and rejects unsafe ones", async () => {
   assert.equal(readFileSync(join(dir, "src/a.js"), "utf8"), "const a = 2;\nconst b = 1;\n");
   for (const bad of [{ path: "../x.js", content: "x" }, { path: "src/a.js", old: "const", new: "let" }, { path: "src/a.js", old: "missing", new: "y" }])
     await assert.rejects(writeChanges(dir, ["src"], ["src/a.js"], [bad], new Set()), ChangeRejected);
+});
+
+test("testSummary lists counts and each case from TAP output", () => {
+  const tap = "TAP version 13\n# Subtest: a\nok 1 - removes a queued task\n  ---\nnot ok 2 - refuses a running task\n    ok 1 - inner check\n" +
+    "ok 3 - later # SKIP not ready\nok 4 - test/remove.test.mjs\n1..4\n# tests 4\n# pass 2\n# fail 1\n# skipped 1\n";
+  assert.equal(testSummary(tap), "tests 4 · pass 2 · fail 1 · skipped 1\n✓ removes a queued task\n✗ refuses a running task\n    ✓ inner check\n○ later");
+  assert.equal(testSummary(""), "");
 });
