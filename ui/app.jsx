@@ -682,8 +682,10 @@ function App() {
   useEffect(() => {
     if (!selected.length) return;
     const visible = new Set(tasks.filter((t) => selectable(t) && matches(t)).map((t) => t.id));
-    const next = selected.filter((id) => visible.has(id));
-    if (next.length !== selected.length) setSelected(next);
+    setSelected((ids) => {
+      const next = ids.filter((id) => visible.has(id));
+      return next.length === ids.length ? ids : next;
+    });
   }, [data, owner, status, q, selected]);
   async function submitBatch(projectId, rows, changes) {
     if (lock.current || pendingRetry.current || projectId !== p?.id) return;
@@ -762,7 +764,9 @@ function App() {
     return (!owner || owner === t.agentId) && (!status || status === t.status || (status === "issues" && ["blocked", "failed"].includes(t.status))) &&
       [t.title, t.id, t.description, agent(t.agentId).name, t.model, ...t.events.map((e) => e.message)].join(" ").toLowerCase().includes(q.trim().toLowerCase());
   }
-  const filtered = tasks.filter(matches), eligible = filtered.filter(selectable), chosen = eligible.filter((t) => selected.includes(t.id));
+  const filtered = tasks.filter(matches), eligible = filtered.filter(selectable);
+  const selectedIds = new Set(selected), chosen = eligible.filter((t) => selectedIds.has(t.id));
+  const allSelected = eligible.length > 0 && chosen.length === eligible.length;
   const batchDisabled = busy || !!refreshError;
   const events = tasks.flatMap((t) => t.events.map((e) => ({ ...e, task: t }))).sort((a, b) => b.at.localeCompare(a.at));
   const daily = [...new Map(events.filter((e) => day(e.at) === date).reverse().map((e) => [e.task.id, e])).values()].reverse();
@@ -778,10 +782,16 @@ function App() {
       <Status s={t.status} /><time>{stamp(t.updatedAt)}</time>{!compact && <ChevronRight />}</button>;
   const list = (rows, compact = false) => rows.length ? <div className={compact ? "list compact" : "list"}>{rows.map((t) => compact ? taskRow(t, true)
     : <div key={t.id} className="task-line"><span className="task-select-slot">
-        <input type="checkbox" aria-label={`选择 ${t.title}`} disabled={batchDisabled || !selectable(t)} checked={selectable(t) && selected.includes(t.id)}
+        <input type="checkbox" aria-label={`选择 ${t.title}`} disabled={batchDisabled || !selectable(t)} checked={selectable(t) && selectedIds.has(t.id)}
+          onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
-            const checked = e.target.checked;
-            setSelected((ids) => checked ? [...new Set([...ids, t.id])] : ids.filter((id) => id !== t.id));
+            const checked = e.currentTarget.checked;
+            setSelected((ids) => {
+              const next = new Set(ids);
+              if (checked) next.add(t.id);
+              else next.delete(t.id);
+              return [...next];
+            });
           }} /></span>{taskRow(t, false)}{removeButton(t)}</div>)}</div>
     : <Empty>{tasks.length ? "没有匹配的任务" : "点击「提需求」让团队自动处理，或用「新建任务」手动记录。"}</Empty>;
   const timeline = (rows, mode = "all") => rows.length ? <div className={"timeline " + mode}>{rows.map((e, i) => {
@@ -956,7 +966,7 @@ function App() {
               {Object.entries(states).map(([s, n]) => <option key={s} value={s}>{n} ({counts[s]})</option>)}<option value="issues">受阻或失败</option></select>
             {filter(owner, setOwner)}<button className="link" onClick={() => go(1)}>清空筛选</button></div>
             <div className="batch-actions">
-              <button className="btn" disabled={batchDisabled || !eligible.length} onClick={() => setSelected(eligible.map((t) => t.id))}>全选当前结果</button>
+              <button className="btn" aria-pressed={allSelected ? true : chosen.length ? "mixed" : false} disabled={batchDisabled || !eligible.length} onClick={() => setSelected(eligible.map((t) => t.id))}>全选当前结果</button>
               <button className="btn" disabled={busy || !chosen.length} onClick={() => setSelected([])}>取消全选</button>
               <span>已选 {chosen.length}</span>
               <button className="btn primary" disabled={batchDisabled || !chosen.length} onClick={() => open("batch", { projectId: p.id, rows: chosen.map(({ id, title, agentId, status, priority, updatedAt, ticketVersion }) => ({ id, title, agentId, status, priority, updatedAt, ticketVersion })) })}>批量编辑</button>
