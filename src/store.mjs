@@ -143,7 +143,14 @@ function execute(db, action, payload, dispatch) {
   let { projectId: p } = payload, bridge, tickets = [], link;
   if (action === "addProject") p = addProject(db, payload);
   const projects = q("SELECT id,name,path FROM projects ORDER BY rowid").all();
-  if (action === "snapshot" && (p ??= projects[0]?.id) == null) return { projects, project: null, tasks: [], chat: [], codeAccess: false };
+  if (action === "snapshot" && p == null) {
+    if (payload.restoreRecent === true && q("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deskSelection'").get()) {
+      const recent = q("SELECT projectId FROM deskSelection WHERE slot=1").get();
+      p = projects.find((project) => project.id === recent?.projectId)?.id;
+    }
+    p ??= projects[0]?.id;
+    if (p == null) return { projects, project: null, tasks: [], chat: [], codeAccess: false };
+  }
   const selected = projects.find((x) => x.id === p);
   need(selected, "项目不存在");
   const agents = JSON.parse(q("SELECT agents FROM projects WHERE id=?").get(p).agents);
@@ -263,8 +270,13 @@ function execute(db, action, payload, dispatch) {
     tasks = collect(db, p, false, tickets);
     need(action !== "removeTask" || !tasks.some((t) => t.id === payload.id), "移除失败，请刷新后重试");
   }
-  return { projects, project: { ...selected, agents, bridge, governance: snapshotGovernance(db, selected, !!link), automation: policyFor(db, p) },
+  const result = { projects, project: { ...selected, agents, bridge, governance: snapshotGovernance(db, selected, !!link), automation: policyFor(db, p) },
     tasks, chat: chatFor(db, p), codeAccess: codeAccess(db, p) };
+  if (dispatch && payload.rememberProject === true && (action === "addProject" || (action === "snapshot" && payload.projectId === p))) {
+    q("CREATE TABLE IF NOT EXISTS deskSelection (slot INTEGER PRIMARY KEY CHECK(slot=1), projectId TEXT NOT NULL)").run();
+    q("INSERT OR REPLACE INTO deskSelection(slot,projectId) VALUES(1,?)").run(p);
+  }
+  return result;
 }
 
 function setup({ level, projectId }, run) {
@@ -292,7 +304,7 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
   if (action === "cloneProject") {
     const path = await cloneRepo(payload);
     try {
-      return await apply("addProject", { path, name: payload.name, template: payload.template, projectId: payload.projectId });
+      return await apply("addProject", { path, name: payload.name, template: payload.template, projectId: payload.projectId, rememberProject: payload.rememberProject });
     } catch (error) {
       await rm(path, { recursive: true, force: true });
       throw error;
@@ -314,7 +326,8 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
   const dispatch = {};
   let result;
   try {
-    result = tx((db) => execute(db, action, payload, dispatch), action === "snapshot" ? "READ" : "IMMEDIATE");
+    const read = action === "snapshot" && payload.rememberProject !== true;
+    result = tx((db) => execute(db, action, payload, dispatch), read ? "READ" : "IMMEDIATE");
   } catch (error) {
     dispatch.files?.rollback();
     throw error;

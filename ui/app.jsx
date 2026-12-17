@@ -314,7 +314,7 @@ const Automation = React.memo(function Automation({ saved, run, busy, agents, pr
     <div className="flex"><h2>项目自动化</h2><small>已保存 · L{saved?.level || 0} {saved?.paused && "已暂停"}</small></div>
     <label>最高权限<select name="level" defaultValue={initial} onChange={(e) => setLevel(Number(e.target.value))}>
       {levels.map((t, i) => <option key={i} value={i}>L{i} · {t}</option>)}<option disabled>L6 · 生产发布（仅人工）</option></select></label>
-    <label className="permission"><input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />暂停项目自动化（保存后生效）</label>
+    <label className="permission"><input type="checkbox" name="paused" checked={paused} onChange={(e) => setPaused(e.target.checked)} />暂停项目自动化（保存后生效）</label>
     <p>权限逐级累加，填写对应配置并保存后生效；未保存过的项目默认建议 L4（改代码、跑测试、推送分支并创建 PR，合并仍由你决定）。提需求时默认勾选全自动执行，可按次取消。L6 生产发布始终由人工操作。</p>
     {level >= 3 && <p>隔离容器会执行指定测试及仓库已声明的 build、typecheck、type-check、test:acceptance 和 test:regression 脚本，全部通过才可交付。</p>}
     {assisting ? <SetupAssistant projectId={projectId} initial={level} run={run} onTeam={onTeam} onClose={() => setAssisting(false)} />
@@ -653,7 +653,14 @@ function BatchEdit({ rows, people, busy, close, submit }) {
 }
 
 // ---- The app shell.
+const recentProjectKey = "agentdesk.recentProjectId";
+function recentProject() {
+  try { return window.localStorage.getItem(recentProjectKey) || undefined; }
+  catch { return undefined; }
+}
 function App() {
+  const [expanded, setExpanded] = useState(false);
+  const [initialProject] = useState(recentProject);
   const [data, setData] = useState(null), [page, setPage] = useState(0), [modal, setModal] = useState(null), [q, setQ] = useState(""), [status, setStatus] = useState(""),
     [owner, setOwner] = useState(""), [date, setDate] = useState(today), [error, setError] = useState(""), [busy, setBusy] = useState(false), [toast, setToast] = useState(""),
     [synced, setSynced] = useState(""), [chatMode, setChatMode] = useState("chat"), [profiles, setProfiles] = useState([]);
@@ -664,6 +671,12 @@ function App() {
   const [stableRun] = useState(() => (...a) => runRef.current(...a)), [openTeam] = useState(() => () => goRef.current(2));
   const { project: p, projects = [], tasks = [] } = data || {}, agents = p?.agents || [], tickets = tasks.filter((t) => t.shared);
   const agent = (id) => agents.find((a) => a.id === id) || { id, name: legacy.has(id) ? legacy.get(id) + "（历史 · " + id + "）" : id };
+  function saveRecentProject(project) {
+    try {
+      if (project) window.localStorage.setItem(recentProjectKey, project.id);
+      else window.localStorage.removeItem(recentProjectKey);
+    } catch { /* Storage may be unavailable in an embedded browser. */ }
+  }
   useEffect(() => { if (page === 2 || page === 10) desk("listAccounts", {}).then(setProfiles, () => setProfiles([])); }, [page, p?.id]);
   const flows = p?.governance?.flows || [], flowMap = new Map(flows.map((f) => [f.id, f])), flowFor = (t) => flowMap.get(t?.parentId || t?.id);
   const notify = (t) => { setToast(t); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(""), 2400); };
@@ -724,10 +737,37 @@ function App() {
     const writing = action !== "snapshot" || manual, request = ++seq.current;
     if (writing) { lock.current = true; setBusy(true); }
     try {
-      const res = await desk(action, { ...(p && { projectId: p.id }), ...payload });
+      const projectId = p?.id ?? (!data && action === "snapshot" ? initialProject : undefined);
+      const args = { ...(projectId && { projectId }), ...payload };
+      if (action === "snapshot" && !data && !args.projectId) args.restoreRecent = true;
+      if (action === "addProject" || action === "cloneProject") args.rememberProject = true;
+      let res;
+      try {
+        res = await desk(action, args);
+      } catch (e) {
+        if (request !== seq.current) return;
+        if (action !== "snapshot" || !args.projectId) throw e;
+        const fallback = await desk("snapshot", {});
+        if (request !== seq.current) return;
+        // Only replace a missing project; preserve read errors for existing projects.
+        if (!Array.isArray(fallback.projects) || fallback.projects.some((pr) => pr.id === args.projectId)) throw e;
+        // A stale navigation target must not replace a still-valid current project.
+        if (p && p.id !== args.projectId && fallback.projects.some((pr) => pr.id === p.id)) {
+          setData((current) => ({ ...current, projects: fallback.projects }));
+          throw new Error("目标项目已失效，项目列表已刷新");
+        }
+        res = fallback;
+      }
       if (request !== seq.current) return;
+      // A session-only navigation must not become a preference on the next poll.
+      if (!data || args.rememberProject || res.project?.id !== args.projectId) {
+        saveRecentProject(res.project);
+      }
       if (!writing && syncFailed.current) { setError(""); syncFailed.current = false; }
-      if (res.project?.id !== p?.id) { resetBatch(); go(0); }
+      if (res.project?.id !== p?.id) {
+        resetBatch(); setChatMode("chat"); setToast(""); setModal(null);
+        setQ(""); setStatus(""); setOwner(""); setDate(today()); go(0);
+      }
       else if (action === "snapshot") restoreFailures(res);
       setData(res);
       setSynced(new Date().toTimeString().slice(0, 8));
@@ -755,7 +795,15 @@ function App() {
     return () => { clearInterval(t); document.removeEventListener("keydown", key); };
   }, [p?.id, !!modal]);
   const open = (type, item = {}) => { setToast(""); setError(""); setModal({ type, item }); }, close = () => { setModal(null); setError(""); };
-  const copy = async (t) => { try { await desk("copyText", { text: t }); notify("已复制到剪贴板"); } catch (e) { setError(err(e)); } };
+  const copy = async (t) => {
+    try {
+      if (web() && navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(t); }
+        catch { await desk("copyText", { text: t }); }
+      } else await desk("copyText", { text: t });
+      notify("已复制到剪贴板");
+    } catch (e) { setError(err(e)); }
+  };
   const show = (t) => open("task", t);
   const counts = Object.fromEntries(Object.keys(states).map((s) => [s, tasks.filter((t) => t.status === s).length])), issue = counts.blocked + counts.failed;
   function matches(t) {
@@ -793,7 +841,16 @@ function App() {
       {!short && <small>{[e.kind !== "manual" && e.model && (e.kind === "dispatch_started" ? "请求模型 " : "") + e.model, usage(e)].filter(Boolean).join("  ·  ")}</small>}
       {!short && <EventEffort event={e} />}</div></Tag>;
   })}</div> : <Empty>暂无活动记录</Empty>;
-  const nav = (n) => { const [name, Icon] = pages[n]; return <button key={n} className={"nav " + (page === n ? "active" : "")} onClick={() => go(n)}><Icon />{n === 9 ? "PM 对话" : name}</button>; };
+  const nav = (n) => { const [name, Icon] = pages[n]; return <button key={n} className={"nav " + (page === n ? "active" : "")} aria-current={page === n ? "page" : undefined} onClick={() => go(n)}><Icon />{n === 9 ? "PM 对话" : name}</button>; };
+  const navGroup = (label, items) => {
+    const active = items.includes(page);
+    return <details key={label + active} open={active}>
+      <summary className={"nav " + (active ? "active" : "")} style={{ cursor: "pointer" }}>
+        <ChevronRight />{label}{active && <small className="ellipsis">{pages[page][0]}</small>}
+      </summary>
+      <div style={{ paddingLeft: 12 }}>{items.map(nav)}</div>
+    </details>;
+  };
   const people = (all = false, id) => [...(all ? [<option key="all" value="">全部成员</option>] : []),
     ...[...new Set([...agents.map((a) => a.id), ...(id ? [id] : []), ...(all ? [...tasks, ...events].map((x) => x.agentId) : [])])].map((x) => <option key={x} value={x}>{agent(x).name}</option>)];
   function teamCard(a) {
@@ -919,10 +976,19 @@ function App() {
   const head = (title, n, label) => <div className="flex panelhead"><h2>{title}</h2><button className="link" onClick={() => go(n)}>{label}<ArrowRight /></button></div>;
   return <>
     <aside><div className="brand"><span><Layers3 /></span>AgentDesk</div>
-      <div className="sideTitle">项目<button className="icon" title="添加项目" aria-label="添加项目" onClick={() => open("project")}><Plus /></button></div>
-      <div className="projects">{projects.map((pr) => <button key={pr.id} title={pr.path} className={"nav project " + (p?.id === pr.id ? "selected" : "")} onClick={() => run("snapshot", { projectId: pr.id }, true)}>
-        <Folder /><span className="ellipsis">{pr.name}</span>{pr.id === p?.id && <Check />}</button>)}</div>
-      {p && <><div className="sideTitle">工作区</div>{[0, 9, 1, 2, 10, 3, 4, 8].map(nav)}<div className="spacer" />{[7, 6, 5].map(nav)}</>}
+      <div className="sideTitle">项目
+        {projects.length > 1 && <button type="button" className="icon" aria-controls="project-list" aria-expanded={expanded}
+          title={expanded ? "折叠项目" : "展开项目"} aria-label={expanded ? "折叠项目" : "展开项目"} onClick={() => setExpanded((v) => !v)}>
+          <ChevronRight style={{ transform: expanded ? "rotate(90deg)" : undefined }} /></button>}
+        <button className="icon" title="添加项目" aria-label="添加项目" onClick={() => open("project")}><Plus /></button></div>
+      <div className="projects" id="project-list">{projects.map((pr) => {
+        const current = p?.id === pr.id, hidden = !expanded && !current;
+        return <button key={pr.id} title={pr.path} hidden={hidden} style={hidden ? { display: "none" } : undefined}
+          aria-pressed={current} disabled={busy} className={"nav project " + (current ? "selected" : "")} onClick={() => run("snapshot", { projectId: pr.id, ...(expanded && !hidden && { rememberProject: true }) }, true)}>
+          <Folder /><span className="ellipsis">{pr.name}</span>{current && <Check />}</button>;
+      })}</div>
+      {p && <><div className="sideTitle">工作区</div>{[0, 9, 1, 2, 10].map(nav)}
+        {navGroup("记录与资料", [3, 4, 8])}<div className="spacer" />{navGroup("设置与接入", [7, 6, 5])}</>}
       <div className="local"><Database />本机工作区<i /></div></aside>
     <section className="workspace">
       <header><div className="crumb">{p && <><span className="ellipsis">{p.name}</span><ChevronRight />{pages[page][0]}</>}</div>
@@ -969,7 +1035,7 @@ function App() {
             <div className="team">{members.map(teamCard)}</div></section>)}{!agents.length && <Empty>请先添加一位成员</Empty>}</>}
           {page === 3 && <div className="panel padded"><div className="flex"><h2>{owner ? agent(owner).name : "全部动态"}</h2>{filter(owner, setOwner)}</div>
             {timeline(events.filter((e) => !owner || e.agentId === owner).slice(0, 200))}<p>最多显示最近 200 条匹配记录。</p></div>}
-          {page === 4 && <div className="panel padded"><div className="flex"><h2>{p.name}　·　{daily.length} 项更新</h2>
+          {page === 4 && <div className="panel padded"><div className="flex"><h2>{p.name}　·　{date}　·　{daily.length} 项更新</h2>
             <input aria-label="日报日期" type="date" value={date} onChange={(e) => setDate(e.target.value || today())} /></div>
             {dailyFlows.length > 0 && <div className="gov-detail"><b>执行与风险</b>{dailyFlows.map((l, i) => <p key={i}>{l}</p>)}</div>}
             {daily.length ? order.map((s) => { const g = daily.filter((e) => e.status === s); return g.length ? <section key={s} className="group"><Status s={s} />
