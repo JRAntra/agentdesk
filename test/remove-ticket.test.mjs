@@ -5,9 +5,10 @@ import { project } from "./setup.mjs";
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { apply, tasksFor } from "../src/store.mjs";
+import { boardPermissions, deletionPreview, editable } from "../ui/remove.mjs";
 import { connect } from "../src/db.mjs";
 import { initialize, publish, shareFlow, stageRemoval } from "../src/bridge.mjs";
 
@@ -135,4 +136,72 @@ test("staged files are put back on rollback, deleted on commit, and restored whe
   assert.ok(!existsSync(path(ok)) && existsSync(path(bad)));
   assert.deepEqual(readdirSync(join(m, "tickets")).filter((f) => f.startsWith(".tmp-") || f.startsWith(".lock-")), []);
   assert.ok(existsSync(join(m, "project.json")) && existsSync(join(other, "src/app.js")));
+});
+
+const preview = async (...ids) => {
+  const { tasks } = await apply("snapshot", { projectId: a });
+  return deletionPreview(tasks, tasks.filter(t => ids.includes(t.id)));
+};
+const batch = (rows, confirmed = true) => apply("removeTasks", { projectId: a, rows, confirmed });
+
+test("mixed selection permits deletion, not bulk edits; a child can be removed without its parent", async () => {
+  const root = local(randomUUID(), "failed"), child = local(randomUUID(), "review", root);
+  const sibling = local(randomUUID(), "failed", root);
+  share(root);
+  const { tasks } = await apply("addTask", { projectId: a, title: "普通", agentId: "tl" });
+  const manual = tasks.find(t => t.title === "普通"), picked = tasks.filter(t => [root, child, manual.id].includes(t.id));
+  const rights = boardPermissions(tasks);
+  assert.ok(picked.every(rights.selectable) && picked.every(rights.deletable));
+  assert.deepEqual(picked.filter(editable).map(t => t.id), [manual.id]);
+  const rows = deletionPreview(tasks, picked);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.filter(r => r.linked).map(r => r.id), [sibling]);
+  await assert.rejects(batch(rows, false), /确认/);
+  await assert.rejects(batch(rows.filter(r => !r.linked)), /关联子任务/);
+  await assert.rejects(batch([...rows, rows[0]]), /重复/);
+  for (const row of rows) assert.ok(existsSync(ticket(row.id)));
+  await batch(await preview(child, manual.id));
+  assert.ok(existsSync(ticket(root)) && existsSync(checkpoint(root)) && existsSync(ticket(sibling)));
+  assert.ok(!existsSync(ticket(child)) && !existsSync(ticket(manual.id)));
+  const last = await preview(root);
+  local(randomUUID(), "done", root);
+  await assert.rejects(batch(last), /关联子任务/);
+  const all = await preview(root);
+  await batch(all);
+  assert.ok(!existsSync(checkpoint(root)));
+  for (const { id } of all) assert.ok(!existsSync(ticket(id)) && !count("requirements", id));
+});
+
+test("running, read-only or stale members block the entire batch, including same-time ticket edits", async () => {
+  const ok = local(randomUUID(), "failed"), busy = local(randomUUID(), "queued"), child = local(randomUUID(), "done", busy);
+  const remote = randomUUID();
+  publish(dir, { id: remote, title: "只读", agentId: "tl", status: "done", message: "test", at: later() }, {kind:"requirement"});
+  const { tasks } = await apply("snapshot", { projectId: a });
+  const rights = boardPermissions(tasks), before = dump();
+  for (const id of [busy, child, remote]) {
+    assert.equal(rights.selectable(tasks.find(t => t.id === id)), false);
+    await assert.rejects(batch(await preview(ok, id)), id === remote ? /只读/ : /正在执行/);
+    assert.ok(existsSync(ticket(ok)) && existsSync(ticket(id)));
+  }
+  const rows = await preview(ok);
+  const file = ticket(ok), ticketData = JSON.parse(readFileSync(file));
+  ticketData.description = "同一时间戳的更新";
+  writeFileSync(file, JSON.stringify(ticketData));
+  await assert.rejects(batch(rows), /变化/);
+  assert.equal(dump(), before);
+  assert.ok(existsSync(file));
+});
+
+test("a later staging failure restores all tickets and rolls back the entire batch", async () => {
+  const first = local(randomUUID(), "failed"), last = local(randomUUID(), "review");
+  const rows = await preview(first, last);
+  const bad = checkpoint(rows.at(-1).id);
+  writeFileSync(bad, "invalid");
+  const before = dump();
+  try {
+    await assert.rejects(batch(rows), /无法读取/);
+    assert.equal(dump(), before);
+    for (const row of rows) assert.ok(existsSync(ticket(row.id)));
+    assert.deepEqual(leftovers(), []);
+  } finally { unlinkSync(bad); }
 });

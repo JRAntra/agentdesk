@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
-  "id": "2dedb126-1ed2-42bf-98c2-d24ae436939d",
+  "id": "419dfa35-c7d3-4584-ac17-9281e489f6ee",
   "kind": "subtask",
-  "parentId": "42d960c2-129e-425c-a91e-108f5c940def",
+  "parentId": "244f6fcb-9912-4f6b-af1f-762823774bb4",
   "title": "独立仲裁",
   "description": "",
   "agentId": "arbitrator",
   "status": "review",
-  "updatedAt": "2026-12-16T22:26:53.827Z",
+  "updatedAt": "2026-12-17T15:42:50.844Z",
   "events": [
     {
-      "at": "2026-12-16T22:26:39.473Z",
+      "at": "2026-12-17T15:42:20.411Z",
       "agentId": "arbitrator",
       "title": "独立仲裁",
       "status": "running",
@@ -19,7 +19,7 @@
       "source": "project"
     },
     {
-      "at": "2026-12-16T22:26:39.479Z",
+      "at": "2026-12-17T15:42:20.444Z",
       "agentId": "arbitrator",
       "title": "独立仲裁",
       "status": "running",
@@ -27,7 +27,7 @@
       "source": "project"
     },
     {
-      "at": "2026-12-16T22:26:53.821Z",
+      "at": "2026-12-17T15:42:50.837Z",
       "agentId": "arbitrator",
       "title": "独立仲裁",
       "status": "running",
@@ -35,7 +35,7 @@
       "source": "project"
     },
     {
-      "at": "2026-12-16T22:26:53.827Z",
+      "at": "2026-12-17T15:42:50.844Z",
       "agentId": "arbitrator",
       "title": "独立仲裁",
       "status": "review",

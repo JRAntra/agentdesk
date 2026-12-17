@@ -64,7 +64,9 @@ export const cmd = (bin, args, { cwd, timeout = 20000, input, env = toolEnv() } 
 export const git = (cwd, ...args) => cmd("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd });
 export function detach(script, args, onError) {
   const { AGENT_DESK_TOKEN, ...env } = process.env;
-  spawn(process.execPath, [script, ...args], { env: { ...env, PATH: toolPath }, detached: true, stdio: "ignore" }).on("error", onError).unref();
+  const child = spawn(process.execPath, [script, ...args], { env: { ...env, PATH: toolPath }, detached: true, stdio: "ignore" });
+  child.on("error", onError).unref();
+  return child;
 }
 export const clip = (s, n) => (typeof s === "string" && s.length > n ? s.slice(0, n) + "…" : s ?? "");
 export function listing(files, limit = 5000) {

@@ -7,7 +7,7 @@ import { apply, background } from "./store.mjs";
 
 const actions = new Set(("snapshot addProject connectBridge readDocument updateProject saveAgent saveGovernance cancelFeature saveAutomation submitRequirement " +
   "retryRequirement addTask updateTask accountStatus sendChat clearChat addAccount listAccounts setupCheck setupAdvise setupRun inspectFolder listRepos " +
-  "cloneProject setCodeAccess removeTask").split(" "));
+  "cloneProject setCodeAccess removeTask removeTasks").split(" "));
 const page = ["../dist/index.html", "text/html"], files = new Map([["/", page], ["/index.html", page], ["/app.js", ["../dist/app.js", "text/javascript"]],
   ["/app.css", ["../dist/app.css", "text/css"]], ["/web-bridge.js", ["../ui/web-bridge.js", "text/javascript"]]]);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; " +

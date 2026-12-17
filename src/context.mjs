@@ -46,6 +46,28 @@ export function requestedSources(need, tree) {
 }
 export const resolveRequestedFiles = (need, tree) => requestedSources(need, tree).files;
 
+// Stack traces are untrusted. Resolve container paths only against the current
+// authorized tree, never as host paths. Keep helper frames AND their callers.
+export function failureLocations(evidence, files) {
+  const allowed = new Set(files.map(f => f.path)), locations = new Map();
+  for (const [, path, n] of String(evidence).matchAll(/\/work\/repo\/([\w@./-]+):(\d{1,7}):\d+\b/g)) {
+    if (!allowed.has(path) || !+n) continue;
+    const ranges = locations.get(path) ?? [];
+    if (ranges.length < 16 && !ranges.some(([i]) => i === +n)) ranges.push([+n, +n]);
+    locations.set(path, ranges);
+  }
+  return locations;
+}
+
+// A stateless model needs joint visibility. If any single previous packet
+// already covered the requested material, a subset or reshuffle adds nothing.
+export function addsContext(history, current, paths) {
+  return history.every(packet => paths.some(path => {
+    const now = current.get(path), then = packet.get(path);
+    return now?.size && (!then || !now.isSubsetOf(then));
+  }));
+}
+
 // Put concrete assertion values ahead of generic matches in the first repair packet.
 // Exclude short/common values that would turn a focused excerpt into the entire file.
 export function assertionRanges(text, evidence) {
@@ -79,7 +101,7 @@ export function repairRanges(ranges, diff, sent) {
 
 // A single allowance covers all files. Prefer explicit locations, edit anchors and rare
 // identifiers. Keep whole lines and label gaps so old/new edits can use the text verbatim.
-export function selectSources(files, { terms, limit, preferred = new Set(), anchors = new Map(), lines = new Map(), symbols = [], coverage }) {
+export function selectSources(files, { terms, limit, preferred = new Set(), anchors = new Map(), lines = new Map(), urgent = new Map(), symbols = [], coverage }) {
   if (files.reduce((n, f) => n + f.text.length, 0) <= limit) {
     for (const { path, text } of files) coverage?.set(path, new Set(text.split("\n").keys()));
     return files.map(({ path, text }) => ({ path, content: text }));
@@ -89,13 +111,14 @@ export function selectSources(files, { terms, limit, preferred = new Set(), anch
   const counts = words.map(() => 0), candidates = [];
   const sources = files.map(({ path, text }) => {
     const source = { path, text, rows: text.split("\n"), keep: new Set() };
-    const edits = anchors.get(path) ?? [], priority = preferred.has(path), ranges = lines.get(path) ?? [];
+    const edits = anchors.get(path) ?? [], priority = preferred.has(path), ranges = lines.get(path) ?? [], latest = urgent.get(path) ?? [];
     source.rows.forEach((row, i) => {
       const lower = row.toLowerCase(), hits = [];
       words.forEach((w, n) => { if (lower.includes(w)) { counts[n]++; hits.push(n); } });
-      const pinned = ranges.find(([a, b]) => a <= i + 1 && i + 1 <= b), edited = edits.some((s) => row.includes(s));
+      const exact = latest.find(([a, b]) => a <= i + 1 && i + 1 <= b);
+      const pinned = exact || ranges.find(([a, b]) => a <= i + 1 && i + 1 <= b), edited = edits.some((s) => row.includes(s));
       if (pinned || edited || hits.length || (!i && !ranges.length)) candidates.push({ source, i, hits,
-        pinned, score: pinned ? 1000 - (i + 1 - pinned[0]) / source.rows.length : edited ? 5 : (priority ? 0.4 : 0) + (hits.length && declaration.test(row) ? 0.1 : 0) });
+        pinned, score: pinned ? (exact ? 2000 : 1000) - (i + 1 - pinned[0]) / source.rows.length : edited ? 5 : (priority ? 0.4 : 0) + (hits.length && declaration.test(row) ? 0.1 : 0) });
     });
     return source;
   });
@@ -128,7 +151,11 @@ export function selectSources(files, { terms, limit, preferred = new Set(), anch
     let last = -1;
     for (const i of [...keep].sort((a, b) => a - b).concat(rows.length)) {
       if (located) {
-        if (i < rows.length && (last < 0 || i > last + 1)) out.push("--- L" + (i + 1) + " ---");
+        if (i < rows.length && (last < 0 || i > last + 1)) {
+          let end = i;
+          while (keep.has(end + 1)) end++;
+          out.push("--- L" + (i + 1) + "-" + (end + 1) + " ---");
+        }
       } else if (i > last + 1) out.push("⋯ 省略第 " + (last + 2) + "–" + i + " 行 ⋯");
       if (i < rows.length) out.push(rows[i]);
       last = i;
@@ -141,7 +168,7 @@ export const excerptFile = (text, terms, limit) => selectSources([{ path: "", te
 
 // In economy mode a lookup temporarily expands the shared allowance. In full mode
 // only the requested files expand, and their limit still shrinks to fit the budget.
-export function developerSources(files, options, { cap, economy, size, repairing, lookup }) {
+export function developerSources(files, options, { cap, economy, size, repairing, lookup, harness }) {
   if (!economy) return files.flatMap((file) => {
     const expand = lookup && options.preferred.has(file.path);
     const limit = expand ? Math.min(120000, cap * 8) : repairing ? Math.min(3000, cap) : cap;
@@ -168,5 +195,5 @@ export function developerSources(files, options, { cap, economy, size, repairing
   }
   const breadth = Math.max(0, options.preferred.size - 2);
   limit += breadth * (lookup ? 1600 : 900);
-  return selectSources(files, { ...options, limit: Math.min(cap, Math.max(limit, pinned + 600)) });
+  return selectSources(files, { ...options, limit: Math.min(cap, Math.max(limit, pinned + (harness ? 9000 : 600))) });
 }

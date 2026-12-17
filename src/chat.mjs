@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { clip, detach, git, later, listing, projectId as identify, sensitive, valid } from "./util.mjs";
 import { connect, tx } from "./db.mjs";
 import { delegate, problem, routesFor } from "./llm.mjs";
+import { tasksFor } from "./store.mjs";
+import { readFlow } from "./flow.mjs";
+import { gateNames, isProgressQuestion, reviewInfo } from "./review.mjs";
 
 const staleMs = 340000, marker = "AGENTDESK_REQUIREMENT", lookupMarker = "AGENTDESK_LOOKUP", control = /[\p{Cc}\p{Cf}]/u;
 const timedOut = "回复超时，请检查模型服务后重新发送", unfinished = "回复未完成，请检查模型服务和派工设置后重试", noStart = "无法启动对话进程，请检查安装后重试";
@@ -26,6 +28,39 @@ function add(db, p, role, kind, text = "", ref = null, state = "done") {
   return id;
 }
 const fresh = (row, now = Date.now()) => row.state !== "pending" || now - Date.parse(row.at) < staleMs;
+// Simple status questions have an authoritative local answer. Don't send a
+// project snapshot to a model or wait for a repository scan to answer them.
+function progressReply(db, p, text, at) {
+  if (!isProgressQuestion(text)) return;
+  const row = db.prepare("SELECT id,title,state,result FROM requirements WHERE project=? AND parent IS NULL ORDER BY rowid DESC LIMIT 1").get(p);
+  if (!row) return;
+  if (at && !db.prepare("SELECT 1 FROM changes WHERE project=? AND task=? AND json_extract(data,'$.at')<=?").get(p, row.id, at)) return;
+  const f = readFlow(db, p, row.id), review = reviewInfo(f);
+  const status = { queued: "排队中", running: "执行中", failed: "执行暂停", blocked: "待确认", review: "待验收", done: "已完成" };
+  const gates = (f?.gates ?? []).filter(g => g.codeVersion === f.codeVersion);
+  const passed = gates.filter(g => g.pass && g.name !== "implementation").map(g => gateNames[g.name] || g.name);
+  const last = db.prepare("SELECT data FROM changes WHERE project=? AND task=? ORDER BY rowid DESC LIMIT 1").get(p, row.id);
+  const state = f?.phase === "COMPLETED" ? "done" : row.state;
+  const detail = review ? ["卡在" + review.name + "，需要人工复核。", review.reason,
+    ...review.items.map((s,i) => (i + 1) + ". " + s)].join("\n") :
+    f?.reason || (!["running", "queued"].includes(state) && row.result) || (last && JSON.parse(last.data).message);
+  return { ref: row.id, text: ["「" + row.title + "」" + (status[state] || state),
+    f && (f.calls + " 次调用 · " + f.tokens.toLocaleString("en-US") + " Token · " + f.repairs + " 轮修复"),
+    passed.length && "已通过 " + passed.join("、"), clip(detail, 1600)].filter(Boolean).join("\n") };
+}
+
+// A previous chat worker could exit before it even reserved a model call.
+// Recover only the latest unanswered local query. Never resend a paid request.
+export function recoverProgress(db) {
+  for (const row of db.prepare("SELECT * FROM chats WHERE role='tl' AND state='pending'").all()) {
+    if (fresh(row)) continue;
+    const [last, prev] = db.prepare("SELECT * FROM chats WHERE project=? ORDER BY at DESC,rowid DESC LIMIT 2").all(row.project);
+    if (last.id !== row.id || prev?.role !== "user" || prev.kind !== "message") continue;
+    const reply = progressReply(db, row.project, prev.text, prev.at);
+    if (reply) db.prepare("UPDATE chats SET state='done',text=?,ref=? WHERE project=? AND id=? AND state='pending'")
+      .run("本机补答 · " + reply.text, reply.ref, row.project, row.id);
+  }
+}
 export function chatFor(db, p) {
   const now = Date.now();
   return db.prepare("SELECT * FROM (SELECT rowid n,* FROM chats WHERE project=? ORDER BY at DESC, n DESC LIMIT 80) ORDER BY at, n").all(p).map((row) => {
@@ -39,12 +74,19 @@ export function chatFor(db, p) {
 export function sendChat(db, project, payload) {
   const text = clean(payload.text, 2000);
   if (identify(project.path) !== project.id) throw new Error("项目路径已改变");
-  const tl = routesFor(project.path).tl;
-  if (!tl || tl.error) throw new Error("请先在「Agent 团队」配置 TL 的派工模型");
+  const reply = progressReply(db, project.id, text);
+  if (!reply) {
+    const tl = routesFor(project.path).tl;
+    if (!tl || tl.error) throw new Error("请先在「Agent 团队」配置 TL 的派工模型");
+  }
   const waiting = db.prepare("SELECT * FROM chats WHERE project=? AND state='pending'").all(project.id);
   if (waiting.some((r) => fresh(r))) throw new Error("TL 正在回复，请稍候");
   for (const r of waiting) db.prepare("UPDATE chats SET state='failed',text=? WHERE project=? AND id=?").run(timedOut, project.id, r.id);
   add(db, project.id, "user", "message", text);
+  if (reply) {
+    add(db, project.id, "tl", "message", reply.text, reply.ref);
+    return;
+  }
   return add(db, project.id, "tl", "message", "", null, "pending");
 }
 export const noteRequirement = (db, p, ref, title) => add(db, p, "user", "requirement", title, ref);
@@ -68,7 +110,8 @@ export const finishChat = (p, id, { text, proposal, error }) => tx((db) =>
   db.prepare("UPDATE chats SET state=?,text=?,proposal=? WHERE project=? AND id=? AND state='pending'")
     .run(error ? "failed" : "done", error ?? text, proposal ? JSON.stringify(proposal) : null, p, id).changes === 1);
 const script = fileURLToPath(import.meta.url);
-export const kickChat = (p, id) => detach(script, [p, id], () => finishChat(p, id, { error: noStart }));
+export const kickChat = (p, id) => detach(script, [p, id], () => finishChat(p, id, { error: noStart }))
+  .once("exit", () => finishChat(p, id, { error: "对话进程退出，未收到回复。请重新发送。" }));
 
 const instruction = (code, looked) => [
   "AGENTDESK_CHAT Reply to 客户最新消息 in plain Chinese, usually ≤300 characters. Progress comes from 工单, behaviour from the code; flag conflicts; if unknown, say so.",
@@ -213,7 +256,6 @@ async function askLead(project, materials, signal, task) {
 }
 
 export async function respond(p, id, ask = askLead) {
-  const { tasksFor } = await import("./store.mjs");
   const db = connect(), row = db.prepare("SELECT * FROM chats WHERE project=? AND id=?").get(p, id);
   if (!row || row.state !== "pending") return;
   try {
@@ -260,4 +302,4 @@ export async function respond(p, id, ask = askLead) {
     return finishChat(p, id, { error: unfinished });
   }
 }
-if (process.argv.length === 4 && realpathSync(process.argv[1]) === script) await respond(process.argv[2], process.argv[3]);
+if (import.meta.main && process.argv.length === 4) await respond(process.argv[2], process.argv[3]);

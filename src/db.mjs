@@ -47,6 +47,8 @@ export function connect() {
     if (version < 4) db.exec(raise("agentTokens", 400000, 500000));
     // v5: fixing one bug takes a material request, a developer round and the checks, about 200,000 tokens.
     if (version < 5) db.exec(raise("bugTokens", 150000, 300000) + "PRAGMA user_version=5");
+    // Only migrate the former default. In-flight ledgers and custom budgets stay intact.
+    if (version < 6) db.exec(raise("featureTokens", 600000, 1000000) + "PRAGMA user_version=6");
     db.exec("COMMIT");
   } catch (e) {
     db.close();

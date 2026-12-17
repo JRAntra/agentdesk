@@ -50,7 +50,7 @@ const mandates = {
   review: ["独立代码审查", "独立检查冻结差异、安全、架构与维护性，区分阻塞项、非阻塞项和建议。不能改写实现或替代测试证据。"],
   content: ["课程设计", "按已定学习目标编排先修、讲解、练习和评量草稿，列出依据与待核实项。必须由真人批准，不自行发布。"],
   refactor: ["代码重构", "仅在单独授权的范围内调整结构，提供前后行为对照及回归证据。不得夹带功能、改变对外契约或与全栈争写。"],
-  arbitrator: ["独立仲裁", "仅在争议或重复失败时独立核对锁定需求、历史裁决和实测证据。不能增加预算、修改需求、豁免安全问题或直接放行。"],
+  arbitrator: ["独立仲裁", "触发仲裁后，逐轮对比代码变化、锁定需求和实测证据。无进展、陷入循环或证据不足时要求人工复核。不能增加预算、修改需求、豁免安全问题或直接放行。"],
 };
 const presets = { review: { effort: "high" }, content: { model: "Gemini 4 Hydrogen", effort: "medium" } };
 export const defaultAgents = Object.entries(mandates).map(([id, [name, description]]) => {

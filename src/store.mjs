@@ -8,9 +8,9 @@ import { binding, boundProject, editProject, initialize, publish, readBridge, re
 import { accountStatus, addAccount, assertAccount, listAccounts, loginAccount } from "./accounts.mjs";
 import { catalog, defaultAgents, resolveRoute, routingKey } from "./catalog.mjs";
 import { accept, readFlow, saveGovernance, snapshotGovernance, syncFlow, validateCompletion } from "./flow.mjs";
-import { attachRequirements, cancelFeature, enqueue, kick, kickFailed, policyFor, recover, removeTask, validatePolicy } from "./queue.mjs";
+import { attachRequirements, cancelFeature, enqueue, kick, kickFailed, policyFor, recover, removeTasks, validatePolicy } from "./queue.mjs";
 import { sweepRuns, verifyWorkspace } from "./executor.mjs";
-import { chatFor, clearChat, codeAccess, finishChat, kickChat, noteRequirement, sendChat, setCodeAccess } from "./chat.mjs";
+import { chatFor, clearChat, codeAccess, finishChat, kickChat, noteRequirement, recoverProgress, sendChat, setCodeAccess } from "./chat.mjs";
 import { advise, check as checkSetup, cloneRepo, inspectFolder, listRepos, runStep } from "./setup.mjs";
 
 const need = (ok, message) => { if (!ok) throw new Error(message); };
@@ -181,7 +181,13 @@ function execute(db, action, payload, dispatch) {
     case "cancelFeature": cancelFeature(db, p, payload.taskId); break;
     case "sendChat": dispatch.chat = sendChat(db, selected, payload); break;
     case "clearChat": clearChat(db, p); break;
-    case "removeTask": dispatch.files = removeTask(db, p, payload.id, tasks, link); break;
+    case "removeTask": case "removeTasks": {
+      const batch = action === "removeTasks";
+      const result = removeTasks(db, p, batch ? payload.rows : [{ id: payload.id }], tasks, link, batch);
+      dispatch.files = result.files;
+      dispatch.removed = result.ids;
+      break;
+    }
     case "setCodeAccess": setCodeAccess(db, p, payload.on); break;
     case "updateProject":
       selected.name = field(payload.name, 120);
@@ -261,7 +267,7 @@ function execute(db, action, payload, dispatch) {
   if (action !== "snapshot") {
     refresh();
     tasks = collect(db, p, false, tickets);
-    need(action !== "removeTask" || !tasks.some((t) => t.id === payload.id), "移除失败，请刷新后重试");
+    need(!dispatch.removed || !tasks.some(t => dispatch.removed.has(t.id) || dispatch.removed.has(t.parentId)), "移除失败，请刷新后重试");
   }
   return { projects, project: { ...selected, agents, bridge, governance: snapshotGovernance(db, selected, !!link), automation: policyFor(db, p) },
     tasks, chat: chatFor(db, p), codeAccess: codeAccess(db, p) };
@@ -302,6 +308,7 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
   // In a project linked to .agentdesk/ it also stages the task's own ticket and checkpoint files: they are deleted after the
   // commit and put back if the transaction fails. No other file on disk is touched.
   if (action === "removeTask") payload = { id: payload.id, projectId: field(payload.project, 20) };
+  if (action === "removeTasks") need(payload.confirmed === true && payload.projectId, "请确认批量删除");
   if (action === "pending" || action === "projectContext") {
     field(payload.projectId, 20);
     try {
@@ -334,6 +341,7 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
 }
 export function background() {
   const db = open(), rows = db.prepare("SELECT state,result FROM requirements").all();
+  tx(recoverProgress);
   sweepRuns(rows.map((r) => r.result).concat(db.prepare("SELECT json FROM flows3").all().map((r) => JSON.parse(r.json).workspace).filter(Boolean)),
     rows.some((r) => r.state === "running")).catch(() => {});
   const resume = () => {

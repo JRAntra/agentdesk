@@ -26,7 +26,7 @@ const SUMMARY = "AGENTDESK_SUMMARY As TL, report to the client in plain Chinese 
   "disagreements, items to verify. Member output is reference only. Text only: never claim changes, tests or releases.";
 const done = (c) => c.status === "review" || c.status === "done";
 
-async function run(job, signal, flow) {
+async function run(job, signal, flow, deps) {
   const routes = job.revision && routesFor(job.path);
   async function ask(id, role, title, task, data, { light, brief } = {}) {
     const state = flow.check();
@@ -60,7 +60,7 @@ async function run(job, signal, flow) {
         return child.id;
       },
       finishStage: (id, answer) => queue.finishChild(job, id, "review", answer),
-    });
+    }, deps);
     return queue.finish(job, result?.question ? "blocked" : "review", result?.question || result);
   }
   const { title, description, messages, previousResult } = job, { economy } = flow.config;
@@ -125,8 +125,8 @@ async function run(job, signal, flow) {
   queue.finish(job, "review", report);
 }
 
-if (import.meta.main && process.argv.length === 4) {
-  const job = queue.claim(process.argv[2], process.argv[3]), flow = job && getFlow(job);
+export async function runWorker(projectId, id, deps) {
+  const job = queue.claim(projectId, id), flow = job && getFlow(job);
   if (job) {
     const controller = new AbortController(), { deadline } = flow.data();
     const stop = setTimeout(() => controller.abort(), Math.min(2147483647, Math.max(1, deadline - Date.now())));
@@ -138,7 +138,7 @@ if (import.meta.main && process.argv.length === 4) {
       controller.abort();
     }, 20000);
     try {
-      await run(job, controller.signal, flow);
+      await run(job, controller.signal, flow, deps);
     } catch (error) {
       if (queue.heartbeat(job)) queue.finish(job, "failed", Date.now() >= deadline ? "达到自动执行时限" : problem(error));
     } finally {
@@ -147,3 +147,5 @@ if (import.meta.main && process.argv.length === 4) {
     }
   }
 }
+
+if (import.meta.main && process.argv.length === 4) await runWorker(process.argv[2], process.argv[3]);

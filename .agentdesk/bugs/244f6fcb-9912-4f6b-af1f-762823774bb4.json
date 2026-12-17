@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "244f6fcb-9912-4f6b-af1f-762823774bb4",
+  "section": "bugs",
+  "updatedAt": "2026-12-17T15:44:42.255Z",
+  "data": [
+    {
+      "id": "BUG-1",
+      "kind": "test",
+      "status": "VERIFIED",
+      "fingerprint": "da8b7fa5b7a7fc249bcc06103ddc562e9e5867242b0c5b1e1ac5cb8530dad688",
+      "codeVersion": "8418a853a050f519e36b33a133cbac27e6d5b6e3",
+      "retryCount": 1,
+      "noProgressCount": 0,
+      "requirementVersion": 1,
+      "arbitrationCount": 0
+    },
+    {
+      "id": "BUG-2",
+      "kind": "tester",
+      "status": "VERIFIED",
+      "fingerprint": "00082b38599d3e401ef6275105061ee7c782c59ca8675fca9b55c221b526e11a",
+      "codeVersion": "1185463e0145cac4c2cf748df803398f68519c60",
+      "retryCount": 3,
+      "noProgressCount": 3,
+      "requirementVersion": 1,
+      "arbitrationCount": 1
+    },
+    {
+      "id": "BUG-3",
+      "kind": "test",
+      "status": "VERIFIED",
+      "fingerprint": "a790c1d101a66bfc1a3f33e1a19a8d2d628a5efdc56177e6c874d6a82e140ecc",
+      "codeVersion": "4f5561089da918e5e731bf05156df105f7db33a5",
+      "retryCount": 1,
+      "noProgressCount": 0,
+      "requirementVersion": 1,
+      "arbitrationCount": 0
+    },
+    {
+      "id": "BUG-4",
+      "kind": "test",
+      "status": "VERIFIED",
+      "fingerprint": "eea04c4152d8250c0d6266b735197de37a33343453b7de2e6c2a476287aadf5e",
+      "codeVersion": "c03c74ec6ed5c628417b00249252a17c5aecff12",
+      "retryCount": 2,
+      "noProgressCount": 1,
+      "requirementVersion": 1,
+      "arbitrationCount": 1
+    },
+    {
+      "id": "BUG-5",
+      "kind": "test",
+      "status": "VERIFIED",
+      "fingerprint": "e42310f67c5022de6f89671f6e4f0a4e14486f711660189a024a0177410f20dd",
+      "codeVersion": "0d7727147f754d654b32f5356a0b7be404926448",
+      "retryCount": 1,
+      "noProgressCount": 0,
+      "requirementVersion": 1,
+      "arbitrationCount": 1
+    },
+    {
+      "id": "BUG-6",
+      "kind": "review",
+      "status": "VERIFIED",
+      "fingerprint": "ca502660d64eef27f90226524e7c632a835a4a1953c6c16d2b3abb9762c531f1",
+      "codeVersion": "51b3d78c02b6109331f12e4a89c58d6836368e3c",
+      "retryCount": 1,
+      "noProgressCount": 0,
+      "requirementVersion": 1,
+      "arbitrationCount": 1
+    }
+  ]
+}

@@ -218,7 +218,7 @@ export function publish(path, event, { kind = "task", parentId, history = [], ex
 // Removing a task takes its own files and nothing else: tickets/<id>.json and checkpoints/<id>.json. Each file is first moved to a
 // hidden .tmp- name (skipped by readers and by .gitignore), so the removal can still be undone. commit() deletes the staged files
 // once the database has committed; rollback() puts them back. A failure while staging puts back what was already moved.
-export function stageRemoval(path, ids, { expectedProject, expectedAt = {} } = {}) {
+export function stageRemoval(path, ids, { expectedProject, expectedAt = {}, versions } = {}) {
   const [p, d] = open(path, expectedProject), staged = [];
   const rollback = () => {
     for (const [file, tmp] of staged.splice(0).reverse()) try { if (!stat(file)) renameSync(tmp, file); } catch {}
@@ -230,6 +230,7 @@ export function stageRemoval(path, ids, { expectedProject, expectedAt = {} } = {
   try {
     for (const key of new Set(ids)) {
       if (!id(key)) continue;
+      if (versions?.get(key)) check(stat(join(d, "tickets", key + ".json")), STALE);
       for (const part of ["tickets", "checkpoints"]) {
         const dir = join(d, part), file = join(dir, key + ".json");
         if (!stat(dir)) continue;
@@ -238,6 +239,7 @@ export function stageRemoval(path, ids, { expectedProject, expectedAt = {} } = {
         locked(file, () => {
           if (part === "tickets") {
             const t = ticket(file, p.id);
+            if (versions) check(versions.get(key) === t.version, STALE);
             check(!expectedAt[key] || t.events.at(-1).at <= expectedAt[key], STALE);
           } else envelope(file, p.id, part);
           const tmp = join(dir, ".tmp-" + randomUUID());

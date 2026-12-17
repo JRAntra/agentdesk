@@ -11,7 +11,9 @@ import { delegate, problem, routesFor } from "./llm.mjs";
 // git and build tools. Bump recipe when the Dockerfile changes: it is part of the image name, so an older image
 // shows up as needing a rebuild.
 const recipe = "2-git", projectBase = "node:22-bookworm";
-const baseImage = "node:22-bookworm-slim", budget = 60000, lockfiles = ["package-lock.json", "npm-shrinkwrap.json"];
+const baseImage = "node:22-bookworm-slim", budget = 60000;
+export const lockfiles = ["npm-shrinkwrap.json", "package-lock.json"];
+export const depsHash = (manifest, lock, text) => digest([manifest, lock, text, recipe].join("\0")).slice(0, 12);
 export const testImage = process.env.AGENT_DESK_TEST_IMAGE || baseImage;
 const production = /prod|(?:^|[./_-])prd(?:[./_-]|$)/i, unsafe = (u) => production.test(u) || /localhost/i.test(u);
 const bare = (u) => u?.protocol === "https:" && !u.username && !u.password && !u.search && !u.hash;
@@ -53,7 +55,7 @@ async function gitFacts(path) {
   for (const [name, body] of Object.entries(pkg?.scripts ?? {}))
     if (/^\w[\w.:-]{0,70}$/.test(name) && typeof body === "string") f.scripts[name] = sensitive.test(body) ? "" : body.slice(0, 160);
   if (i >= 0) Object.assign(f, { lockfile: lockfiles[i], deps: [manifest.out, locks[i].out],
-    depsHash: digest(manifest.out + "\0" + lockfiles[i] + "\0" + locks[i].out + "\0" + recipe).slice(0, 12) });
+    depsHash: depsHash(manifest.out, lockfiles[i], locks[i].out) });
   const bodies = await Promise.all(workflows.slice(0, 20).map((w) => git(path, "show", "HEAD:" + w)));
   f.workflows = bodies.flatMap((b, n) => (b.ok ? [readWorkflow(workflows[n].split("/").pop(), b.out)] : []));
   return f;
@@ -85,7 +87,10 @@ export async function probe(path) {
   const f = { git: g, team: { fullstack: up("fullstack"), review: up("review") }, mac: process.platform === "darwin",
     docker: { installed: !version.missing, running: !!out(version), image: image.ok, custom: !!process.env.AGENT_DESK_TEST_IMAGE },
     gh: { installed: !ghv.missing, auth: auth.ok, brew: brew.ok } };
-  const own = async (name) => (f.docker.project = { name, present: (await docker("image", "inspect", name)).ok });
+  const own = async (name) => {
+    const label = await docker("image", "inspect", "--format", '{{index .Config.Labels "agentdesk.deps"}}', name);
+    f.docker.project = { name, present: label.ok && out(label) === g.depsHash };
+  };
   await Promise.all([g.depsHash && f.docker.running && own("agentdesk-test/" + projectId(path) + ":" + g.depsHash),
     g.repo && auth.ok && githubFacts(g.repo).then((r) => (f.github = r))]);
   return f;

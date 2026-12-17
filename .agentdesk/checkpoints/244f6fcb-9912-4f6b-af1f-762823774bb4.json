@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "244f6fcb-9912-4f6b-af1f-762823774bb4",
+  "section": "checkpoints",
+  "updatedAt": "2026-12-17T15:44:42.255Z",
+  "data": {
+    "phase": "AWAITING_ACCEPTANCE",
+    "delivery": "已提交 PR",
+    "title": "左侧导航栏 Tab过多内容过于冗余, 项目栏应该可以手动 expand/collaps, 默认上一个处理的项目自动显示在…",
+    "repairs": 9,
+    "codeVersion": "ce4d277caa78abc5f5f0d0e34075647fe2599c71"
+  }
+}

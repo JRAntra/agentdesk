@@ -5,8 +5,19 @@ const cli = path.basename(process.argv[1]), args = process.argv.slice(2), log = 
 const count = (name) => { const f = log + "." + name, n = Number(fs.existsSync(f) ? fs.readFileSync(f, "utf8") : 0); fs.writeFileSync(f, String(n + 1)); return n; };
 if (args[0] === "--version") return console.log("1.0");
 if (cli === "docker") {
+  if (args[0] === "image" && args.includes('{{.Id}} {{index .Config.Labels "agentdesk.deps"}}')) {
+    const name = args.at(-1);
+    fs.appendFileSync(log + ".inspect", name + "\n");
+    const label = fs.readFileSync(log + ".label", "utf8");
+    if (!label) process.exit(1);
+    return console.log("sha256:" + "b".repeat(64), label);
+  }
   if (args[0] === "image") return console.log("sha256:" + "a".repeat(64));
   if (args[0] !== "run") return console.log("27.0.0");
+  if (fs.existsSync(log + ".missing-dep")) {
+    console.error("Error: Cannot find module 'jsdom'");
+    process.exit(1);
+  }
   if (count("docker")) return console.log("ok 1 - keep\nok 2 - shown");
   console.log("TAP version 13\nnot ok 1 - keep should be 301\n  expected: 301\n  actual: 300\n" + "log line\n".repeat(200));
   process.exit(1);
@@ -32,6 +43,8 @@ const [kind, answer] = has("AGENTDESK_CHAT") ? (has("AGENTDESK_LOOKUP") && has("
   : noChange && has('"edits"') ? ["dev", repair()]
   : noChange && has('"suggestions"') && !has("+const keep = 302;") ? ["review", json({ pass: false, evidence: "keep 应为 302" })]
   : has('"edits"') && fs.existsSync(log + ".repeat") ? ["dev", json({ need: ["src/app.js:2"] })]
+  : has('"edits"') && fs.existsSync(log + ".distinct") && !has("THIRD_FILE") ?
+      ["dev", json({ need: ["src/part" + count("distinct-count") + ".js"] })]
   : has('"edits"') && fs.existsSync(log + ".material-mode") && count("material") === 0 ? ["dev", json({ edits: [], files: [], need: ["app.js"] })]
     : has('"edits"') ? ["dev", json({ edits: [count("dev") ? { path: "src/app.js", old: "const shown = 80;", new: "const shown = 81;" } : { path: "src/app.js", old: "const keep = 300;", new: "const keep = 301;" }], files: [] })]
   : has('"approved"') && fs.existsSync(log + ".interrupt-validation") ? ["validate", "{}"]

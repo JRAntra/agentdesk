@@ -99,13 +99,14 @@ export function enqueue(db, project, tasks, payload, retry) {
   must(identify(project.path) === p, "项目路径已改变");
   const routes = routesFor(project.path), usable = Object.entries(routes).filter(([, r]) => !r.error);
   must(routes.tl?.provider, "请先配置技术负责人的派工模型");
-  if (retry) resumeTask(db, project, id);
+  if (retry) resumeTask(db, project, id, payload.review, message);
   else planFeature(db, project, id, title, payload.size, payload.implement === true ? policyFor(db, p).level : 0);
   authorize(db, p, id, payload.implement === true && !retry, routes, retry);
   if (retry) {
-    const messages = JSON.parse(row.messages).concat(message || []);
+    // Human evidence is versioned separately, never promoted to a new requirement.
+    const messages = JSON.parse(row.messages).concat(payload.review ? [] : message || []);
     update(db, p, id, "state='queued',messages=?", JSON.stringify(messages));
-    record(db, { ...row, state: "queued" }, message ? "补充后重试 · " + message : "重新提交", task.updatedAt);
+    record(db, { ...row, state: "queued" }, payload.review ? "人工复核 · " + message : message ? "补充后重试 · " + message : "重新提交", task.updatedAt);
   } else record(db, insert(db, p, id, null, "tl", title, description, "queued"), "已提交，等待技术负责人接单");
   const providers = Object.fromEntries(usable.map(([role, r]) => [role, r.provider]));
   update(db, p, id, "providers=?", JSON.stringify(providers));
@@ -119,10 +120,11 @@ export function kickFailed(p, id) {
     if (row?.state === "queued") close(db, row, "failed", "无法启动派工，请检查安装后重试");
   });
 }
+const executing = row => row && (["queued", "running"].includes(row.state) || row.token != null);
 export function attachRequirements(db, p, tasks) {
-  const rows = db.prepare("SELECT r.id,parent,state,result,started FROM requirements r LEFT JOIN permits USING(project,id) WHERE project=? ORDER BY r.rowid");
+  const rows = db.prepare("SELECT r.id,parent,state,result,started,r.token FROM requirements r LEFT JOIN permits USING(project,id) WHERE project=? ORDER BY r.rowid");
   for (const row of rows.iterate(p)) {
-    const task = tasks.get(row.id), live = ["queued", "running"].includes(row.state);
+    const task = tasks.get(row.id), live = executing(row);
     if (!task) continue;
     task.localExecution = true;
     task.result = live ? "" : row.result;
@@ -281,22 +283,42 @@ export function cancelFeature(db, p, id) {
 // rule keeps it from being edited here.
 export const removeBlocked = "任务正在执行，请先停止后再移除";
 export const removeReadOnly = "共享历史记录只读，无法移除：该需求在别处执行，本机没有执行记录";
-export function removeTask(db, p, id, tasks = [], link) {
-  check(typeof id === "string" && ID.test(id) && !sensitive.test(id), "任务 ID 格式无效");
-  const task = tasks.find((t) => t.id === id), row = get(db, p, id), root = row?.parent ? get(db, p, row.parent) : undefined;
-  check(task || row || db.prepare("SELECT 1 FROM changes WHERE project=? AND task=? LIMIT 1").get(p, id), "任务不存在");
-  const children = row && !row.parent ? db.prepare("SELECT * FROM requirements WHERE project=? AND parent=?").all(p, id) : [];
-  const subtasks = tasks.filter((t) => t.parentId === id), ids = [...new Set([id, ...children.map((c) => c.id), ...subtasks.map((t) => t.id)])];
-  const live = (r) => !!r && (["queued", "running"].includes(r.state) || r.token != null);
-  check(![task, ...subtasks].some((t) => t?.status === "running") && ![row, root, ...children].some(live), removeBlocked);
-  const readOnly = (t) => !!t?.shared && !!(t.isRequirement || t.parentId) && !t.localExecution;
-  check(![task, ...subtasks].some(readOnly), removeReadOnly);
-  for (const x of ids)
-    for (const sql of ["DELETE FROM requirements WHERE project=? AND id=?", "DELETE FROM permits WHERE project=? AND id=?",
-      "DELETE FROM flows3 WHERE project=? AND id=?", "DELETE FROM changes WHERE project=? AND task=?"]) db.prepare(sql).run(p, x);
-  db.prepare("DELETE FROM chats WHERE project=? AND kind='requirement' AND ref=?").run(p, id);
-  check(!get(db, p, id), "移除失败，请刷新后重试");
-  if (!link) return undefined;
-  const expectedAt = Object.fromEntries([task, ...subtasks].filter((t) => t?.shared).map((t) => [t.id, t.updatedAt]));
-  return stageRemoval(link.path, ids, { expectedProject: link.expectedProject, expectedAt });
+// The batch is the complete list displayed for confirmation, including children.
+// Validate all rows before staging a single reversible file operation.
+export function removeTasks(db, p, rows, tasks, link, batch) {
+  check(Array.isArray(rows) && rows.length, "请选择要删除的任务");
+  const byId = new Map(tasks.map(t => [t.id, t])), ids = new Set(), stale = "任务或关联子任务已变化，请刷新后重新确认";
+  const readOnly = t => t?.shared && (t.isRequirement || t.parentId) && !t.localExecution;
+  for (const item of rows) {
+    const id = item?.id;
+    check(typeof id === "string" && ID.test(id) && !sensitive.test(id), "任务 ID 格式无效");
+    check(!ids.has(id), "重复的任务 ID");
+    const task = byId.get(id);
+    if (batch) check(task && item.updatedAt === task.updatedAt && item.ticketVersion === (task.ticketVersion ?? null) &&
+      item.parentId === (task.parentId ?? null), stale);
+    else check(task || get(db, p, id) || db.prepare("SELECT 1 FROM changes WHERE project=? AND task=? LIMIT 1").get(p, id), "任务不存在");
+    ids.add(id);
+  }
+  const requested = new Set(ids);
+  const includeChild = id => {
+    check(!batch || requested.has(id), stale);
+    ids.add(id);
+  };
+  for (const t of tasks) if (requested.has(t.parentId)) includeChild(t.id);
+  const children = db.prepare("SELECT id FROM requirements WHERE project=? AND parent=?");
+  for (const id of requested) for (const child of children.iterate(p, id)) includeChild(child.id);
+  for (const id of ids) {
+    const t = byId.get(id), row = get(db, p, id), parent = row?.parent || t?.parentId;
+    check(t?.status !== "running" && !executing(row) && !(parent && (executing(get(db, p, parent)) || byId.get(parent)?.status === "running")), removeBlocked);
+    check(!readOnly(t), removeReadOnly);
+  }
+  for (const sql of ["DELETE FROM requirements WHERE project=? AND id=?", "DELETE FROM permits WHERE project=? AND id=?",
+    "DELETE FROM flows3 WHERE project=? AND id=?", "DELETE FROM changes WHERE project=? AND task=?",
+    "DELETE FROM chats WHERE project=? AND kind='requirement' AND ref=?"]) {
+    const statement = db.prepare(sql);
+    for (const id of ids) statement.run(p, id);
+  }
+  for (const id of ids) check(!get(db, p, id), "移除失败，请刷新后重试");
+  const versions = new Map([...ids].map(id => [id, byId.get(id)?.ticketVersion ?? null]));
+  return { ids, files: link && stageRemoval(link.path, ids, { expectedProject: link.expectedProject, versions }) };
 }

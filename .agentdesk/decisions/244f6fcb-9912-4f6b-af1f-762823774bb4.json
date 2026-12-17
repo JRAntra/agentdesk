@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "244f6fcb-9912-4f6b-af1f-762823774bb4",
+  "section": "decisions",
+  "updatedAt": "2026-12-17T15:44:42.255Z",
+  "data": [
+    {
+      "id": "DEC-1",
+      "bugId": "BUG-4",
+      "decision": "FIX_REQUIRED",
+      "codeVersion": "c03c74ec6ed5c628417b00249252a17c5aecff12"
+    },
+    {
+      "id": "DEC-2",
+      "bugId": "BUG-2",
+      "decision": "REQUIREMENT_AMBIGUOUS",
+      "codeVersion": "fec9d018e1853279c8add364fb3085dafac8b6e5"
+    },
+    {
+      "id": "DEC-3",
+      "bugId": "BUG-5",
+      "decision": "HUMAN_REVIEW_REQUIRED",
+      "codeVersion": "0d7727147f754d654b32f5356a0b7be404926448"
+    },
+    {
+      "id": "DEC-4",
+      "bugId": "BUG-6",
+      "decision": "FIX_REQUIRED",
+      "codeVersion": "51b3d78c02b6109331f12e4a89c58d6836368e3c"
+    }
+  ]
+}

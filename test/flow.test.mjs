@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { apply } from "../src/store.mjs";
 import { defaultAgents } from "../src/catalog.mjs";
 import { estimateTokens } from "../src/util.mjs";
+import { depsHash } from "../src/setup.mjs";
 
 const worker = fileURLToPath(new URL("../src/worker.mjs", import.meta.url));
 const run = (projectId, id) => new Promise((r) => spawn(process.execPath, [worker, projectId, id], { stdio: "inherit", env: process.env }).on("exit", r));
@@ -73,6 +74,46 @@ test("missing dependency image stops before model dispatch", { timeout: 120000 }
     if (oldImage === undefined) delete process.env.AGENT_DESK_TEST_IMAGE; else process.env.AGENT_DESK_TEST_IMAGE = oldImage;
   }
 });
+test("stale image selection follows the committed lock and rejects missing or mismatched images before dispatch", async () => {
+  const dir = project("stale-image");
+  const manifest = JSON.stringify({ scripts: { test: "node -e 0" }, devDependencies: { jsdom: "26.1.0" } });
+  const lock = '{"lockfileVersion":3}\n', hash = depsHash(manifest, "package-lock.json", lock);
+  writeFileSync(dir + "/package.json", manifest);
+  writeFileSync(dir + "/package-lock.json", lock);
+  execFileSync("git", ["add", "."], { cwd: dir });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "lock"], { cwd: dir });
+  writeFileSync(dir + "/package-lock.json", "uncommitted");
+  const { project: p } = await apply("addProject", { path: dir, name: "Image" });
+  const prefix = "agentdesk-test/" + p.id + ":";
+  await apply("saveAutomation", { projectId: p.id, confirmed: true, automation: {
+    level: 3, paused: false, paths: ["src"], files: ["src/app.js"], test: "test", image: prefix + "aaaaaaaaaaaa" } });
+  for (const label of ["", "aaaaaaaaaaaa", hash]) {
+    writeFileSync(log + ".label", label);
+    const id = randomUUID(), before = calls().length;
+    await apply("submitRequirement", { projectId: p.id, id, title: "调整常量", implement: true }, { kick() {} });
+    await run(p.id, id);
+    const { tasks } = await apply("snapshot", { projectId: p.id });
+    const task = tasks.find(t => t.id === id);
+    assert.equal(readFileSync(log + ".inspect", "utf8").trim().split("\n").at(-1), prefix + hash);
+    if (label === hash) assert.equal(task.status, "review", task.result);
+    else {
+      assert.equal(task.status, "failed");
+      assert.ok(task.result.includes(prefix + hash));
+      assert.equal(calls().length, before);
+    }
+  }
+  const id = randomUUID(), before = calls().length;
+  writeFileSync(log + ".missing-dep", "");
+  try {
+    await apply("submitRequirement", { projectId: p.id, id, title: "缺少测试依赖", implement: true }, { kick() {} });
+    await run(p.id, id);
+  } finally { unlinkSync(log + ".missing-dep"); }
+  const snapshot = await apply("snapshot", { projectId: p.id });
+  assert.match(snapshot.tasks.find(t => t.id === id).result, /缺少已声明依赖 jsdom/);
+  assert.equal(snapshot.project.governance.flows.find(f => f.id === id).repairs, 0);
+  assert.deepEqual(calls().slice(before).map(c => c.kind), ["design", "dev"]);
+});
+
 test("tester sees only configured frozen baseline tests", { timeout: 120000 }, async () => {
   const dir = project("tester-source"), before = calls().length;
   writeFileSync(dir + "/src/app.test.js", "// BASELINE_COVERAGE_MARKER\n");
@@ -156,6 +197,29 @@ test("skip a paid lookup when it would consume the final review slot", async () 
   assert.deepEqual(calls().slice(before).map(c => c.kind), ["design", "dev"]);
   const { tasks } = await apply("snapshot", { projectId });
   assert.match(tasks.find(t => t.id === id).result, /剩余模型调用次数不足/);
+});
+
+test("three distinct lookups retain the read-only test harness and reach all gates", async () => {
+  const path = project("distinct");
+  ["FIRST_FILE", "SECOND_FILE", "THIRD_FILE"].forEach((tag, i) => writeFileSync(path + "/src/part" + i + ".js", "// " + tag));
+  writeFileSync(path + "/src/base.test.js", "// TEST_HELPER\ntest('original', () => {});");
+  execFileSync("git", ["add", "."], { cwd: path });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "files"], { cwd: path });
+  const { project: p } = await apply("addProject", { path, name: "Distinct" });
+  const files = ["src/app.js", "src/base.test.js"];
+  const paths = [...files, "src/part0.js", "src/part1.js", "src/part2.js", "src/new.test.js"];
+  await apply("saveAutomation", { projectId: p.id, confirmed: true, automation: { level: 3, paused: false, paths, files, test: "test" } });
+  const id = randomUUID(), before = calls().length;
+  writeFileSync(log + ".distinct", "");
+  try {
+    await apply("submitRequirement", { projectId: p.id, id, title: "调整常量", implement: true }, { kick() {} });
+    await run(p.id, id);
+  } finally { unlinkSync(log + ".distinct"); }
+  const made = calls().slice(before);
+  assert.deepEqual(made.map(c => c.kind), ["design", "dev", "dev", "dev", "dev", "tester", "review", "validate"]);
+  const last = made[4].prompt;
+  for (const tag of ["TEST_HELPER", "FIRST_FILE", "SECOND_FILE", "THIRD_FILE", "只读：src/base.test.js", "新增回归用例可用路径：src/new.test.js"])
+    assert.ok(last.includes(tag), tag);
 });
 
 test("repeated lookups with identical source stop before another paid call or repair", async () => {
