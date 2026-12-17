@@ -98,7 +98,7 @@ export function enqueue(db, project, tasks, payload, retry) {
   }
   must(identify(project.path) === p, "项目路径已改变");
   const routes = routesFor(project.path), usable = Object.entries(routes).filter(([, r]) => !r.error);
-  must(routes.tl && !routes.tl.error && usable.some(([role]) => role !== "tl"), "请先配置技术负责人和至少一位其他成员的派工设置");
+  must(routes.tl?.provider, "请先配置技术负责人的派工模型");
   if (retry) resumeTask(db, project, id);
   else planFeature(db, project, id, title, payload.size, payload.implement === true ? policyFor(db, p).level : 0);
   authorize(db, p, id, payload.implement === true && !retry, routes, retry);
@@ -233,6 +233,21 @@ function end(db, row, status, result) {
   const active = db.prepare("SELECT * FROM requirements WHERE project=? AND parent=? AND state='running'").all(row.project, row.id);
   must(!active.length || status !== "review", "仍有子任务执行中");
   for (const child of active) close(db, child, "failed", "执行中断，请核对后重试");
+  // A resumed job can finish with no new call to an already verified child.
+  // Restore that child's delivery only after the parent reaches its verified delivery stage.
+  if (status === "review") {
+    const f = readFlow(db, row.project, row.id);
+    if (f?.phase === "DELIVERING" && f.verificationScope) {
+      for (const gate of f.gates) {
+        if (!gate.pass || gate.codeVersion !== f.codeVersion || !["implementation", "review", "tester"].includes(gate.name)) continue;
+        const role = gate.name === "implementation" ? (f.size === "refactor" ? "refactor" : "fullstack") : gate.name;
+        const child = db.prepare("SELECT * FROM requirements WHERE project=? AND parent=? AND agentId=? ORDER BY rowid DESC LIMIT 1")
+          .get(row.project, row.id, role);
+        if (child?.state === "failed" && child.description === f.requirements.at(-1).brief.trim())
+          close(db, child, "review", "复用已验证交付 " + f.codeVersion + "\n" + gate.evidence);
+      }
+    }
+  }
   close(db, row, status, result);
 }
 export const finish = (job, status, result) => tx((db) => end(db, owned(db, job), status, result));

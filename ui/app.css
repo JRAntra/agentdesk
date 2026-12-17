@@ -445,6 +445,13 @@ form label.permission{flex-direction:row;align-items:baseline;line-height:1.6}
 .consent .consent-files,.consent .consent-note{font-size:12px;opacity:.8}
 .chat-compose .consent{margin:10px 0}
 .task-line{display:flex;align-items:center;min-width:0}
+.task-select-slot{display:flex;flex:0 0 36px;justify-content:center;align-items:center}
+.task-select-slot input[type=checkbox]{width:16px;height:16px;margin:0;cursor:pointer}
+.task-select-slot input:disabled{cursor:not-allowed}
+.batch-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 12px}
+.batch-actions .primary{margin-left:auto}
+.batch-result{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px;font-size:14px}
+.batch-result[role=alert]{color:#b42318}
 .task-line>.row{flex:1;min-width:0;border-bottom:0}
 .list>.task-line:not(:last-child){border-bottom:1px solid #eff2f7}
 .labels-line{background:#f2f5fa}

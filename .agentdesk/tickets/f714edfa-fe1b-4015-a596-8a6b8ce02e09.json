@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "f714edfa-fe1b-4015-a596-8a6b8ce02e09",
+  "kind": "subtask",
+  "parentId": "42d960c2-129e-425c-a91e-108f5c940def",
+  "title": "独立验收测试",
+  "description": "",
+  "agentId": "tester",
+  "status": "failed",
+  "updatedAt": "2026-12-16T22:28:39.188Z",
+  "events": [
+    {
+      "at": "2026-12-16T22:25:54.586Z",
+      "agentId": "tester",
+      "title": "独立验收测试",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T22:25:54.591Z",
+      "agentId": "tester",
+      "title": "独立验收测试",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T22:26:16.642Z",
+      "agentId": "tester",
+      "title": "独立验收测试",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T22:28:13.481Z",
+      "agentId": "tester",
+      "title": "独立验收测试",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T22:28:39.149Z",
+      "agentId": "tester",
+      "title": "独立验收测试",
+      "status": "running",
+      "message": "处理中",
+      "source": "project"
+    },
+    {
+      "at": "2026-12-16T22:28:39.188Z",
+      "agentId": "tester",
+      "title": "独立验收测试",
+      "status": "failed",
+      "message": "执行未完成",
+      "source": "project"
+    }
+  ]
+}

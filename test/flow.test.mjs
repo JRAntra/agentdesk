@@ -6,13 +6,14 @@ import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { apply } from "../src/store.mjs";
+import { defaultAgents } from "../src/catalog.mjs";
 import { estimateTokens } from "../src/util.mjs";
 
 const worker = fileURLToPath(new URL("../src/worker.mjs", import.meta.url));
 const run = (projectId, id) => new Promise((r) => spawn(process.execPath, [worker, projectId, id], { stdio: "inherit", env: process.env }).on("exit", r));
 const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map(JSON.parse) : []);
 
-test("text and L3 requirements run end to end within a small token budget", { timeout: 120000 }, async () => {
+test("text and L3 requirements run end to end within a small token budget", { timeout: 120000 }, async (t) => {
   const dir = project("flow"), { project: p } = await apply("addProject", { path: dir, name: "Flow" }), before = calls().length;
   const text = randomUUID();
   await apply("submitRequirement", { projectId: p.id, id: text, title: "日报按成员筛选", description: "选择成员后只显示其记录。", size: "feature", implement: false }, { kick() {} });
@@ -27,6 +28,9 @@ test("text and L3 requirements run end to end within a small token budget", { ti
   assert.deepEqual(kinds, ["plan", "member", "member", "summary", "design", "dev", "dev", "tester", "review", "validate"], "the failing test fed one repair round");
   const tokens = made.reduce((n, c) => n + estimateTokens(c.prompt), 0);
   assert.ok(tokens < 6000, "estimated input tokens " + tokens);
+  const codeTokens = made.slice(kinds.indexOf("design")).reduce((n, c) => n + estimateTokens(c.prompt) + estimateTokens(c.answer), 0);
+  t.diagnostic("Single-file L3 estimated prompt and reply tokens: " + codeTokens);
+  assert.ok(codeTokens < 3746, "single-file replay exceeded the pre-change cost");
   const repair = made.filter((c) => c.kind === "dev")[1].prompt;
   assert.match(repair, /重复 \d+ 行/, "repeated log lines collapse");
   assert.ok(!repair.includes("filler60"), "repairs see excerpts, not whole files");
@@ -89,4 +93,126 @@ test("tester sees only configured frozen baseline tests", { timeout: 120000 }, a
   assert.match(tester.prompt, /Source alone does not prove execution/);
   const { tasks } = await apply("snapshot", { projectId: p.id });
   assert.equal(tasks.find(t => t.id === id).status, "review");
+});
+
+test("TL alone can answer text requests, one member needs no summary, code still requires independent review", async () => {
+  const { project: { id: projectId } } = await apply("addProject", { name: "Lean", path: project("lean"), template: "empty" });
+  const add = (id) => apply("saveAgent", { projectId, agent: defaultAgents.find((a) => a.id === id), syncDispatch: true, expectedRoute: null });
+  async function submit(expected, result, economy = true) {
+    const id = randomUUID(), before = calls().length;
+    await apply("submitRequirement", { projectId, id, title: "成员筛选方案" }, { kick() {} });
+    await run(projectId, id);
+    const snapshot = await apply("snapshot", { projectId }), task = snapshot.tasks.find((t) => t.id === id);
+    assert.equal(task.status, "review", task.result);
+    assert.match(task.result, result);
+    assert.deepEqual(calls().slice(before).map((c) => c.kind), expected);
+    const plan = calls()[before];
+    assert.equal(plan.cli, "codex");
+    assert.ok(plan.readOnly);
+    if (economy) assert.match(plan.compact, /No tools, delegation, filesystem or network/);
+    else assert.equal(plan.compact, undefined);
+    assert.equal(snapshot.project.governance.flows.find((f) => f.id === id).calls, expected.length);
+  }
+  await add("tl");
+  await submit(["plan"], /方案与验收条件/);
+  await add("fullstack");
+  await submit(["plan", "member"], /增加成员筛选/);
+  await apply("saveGovernance", { projectId, config: { economy: 0 } });
+  await submit(["plan", "member", "summary"], /已完成方案/, false);
+  await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 2, paused: false, paths: ["src"], files: ["src/app.js"] } });
+  await assert.rejects(apply("submitRequirement", { projectId, id: randomUUID(), title: "修改代码", implement: true }, { kick() {} }), /独立审查/);
+});
+
+test("the initial description can request a whole span and a later subset does not trigger a paid lookup", async () => {
+  const { project: { id: projectId } } = await apply("addProject", { name: "Span", path: project("span") });
+  await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 2, paused: false, paths: ["src"], files: ["src/missing.js"] } });
+  const before = calls().length, id = randomUUID();
+  writeFileSync(log + ".repeat", "");
+  try {
+    await apply("submitRequirement", { projectId, id, title: "核对常量", description: "src/app.js:1-124", implement: true, size: "ui" }, { kick() {} });
+    await run(projectId, id);
+  } finally {
+    unlinkSync(log + ".repeat");
+  }
+  const made = calls().slice(before);
+  assert.deepEqual(made.map(c => c.kind), ["design", "dev"]);
+  assert.match(made[1].prompt, /export const filler119 = 119/);
+  const { tasks } = await apply("snapshot", { projectId });
+  assert.match(tasks.find(t => t.id === id).result, /补充材料与上一轮相同/);
+});
+
+test("skip a paid lookup when it would consume the final review slot", async () => {
+  const { project: { id: projectId } } = await apply("addProject", { name: "Limited", path: project("limited") });
+  await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 2, paused: false, paths: ["src"], files: ["src/app.js"] } });
+  await apply("saveGovernance", { projectId, config: { maxCalls: 4 } });
+  const before = calls().length, id = randomUUID();
+  writeFileSync(log + ".repeat", "");
+  try {
+    await apply("submitRequirement", { projectId, id, title: "查阅常量", implement: true, size: "ui" }, { kick() {} });
+    await run(projectId, id);
+  } finally {
+    unlinkSync(log + ".repeat");
+  }
+  assert.deepEqual(calls().slice(before).map(c => c.kind), ["design", "dev"]);
+  const { tasks } = await apply("snapshot", { projectId });
+  assert.match(tasks.find(t => t.id === id).result, /剩余模型调用次数不足/);
+});
+
+test("repeated lookups with identical source stop before another paid call or repair", async () => {
+  const { project: { id: projectId } } = await apply("addProject", { name: "Repeat", path: project("repeat") });
+  await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 2, paused: false, paths: ["src"], files: ["src/app.js"] } });
+  const before = calls().length, id = randomUUID();
+  writeFileSync(log + ".repeat", "");
+  try {
+    await apply("submitRequirement", { projectId, id, title: "重复查阅", implement: true, size: "ui" }, { kick() {} });
+    await run(projectId, id);
+  } finally {
+    unlinkSync(log + ".repeat");
+  }
+  const { tasks, project: p } = await apply("snapshot", { projectId });
+  assert.match(tasks.find((t) => t.id === id).result, /补充材料与上一轮相同/);
+  const made = calls().slice(before);
+  assert.deepEqual(made.map((c) => c.kind), ["design", "dev", "dev"]);
+  assert.match(made[1].prompt, /省略第/);
+  assert.doesNotMatch(made[2].prompt, /省略第/);
+  assert.equal(p.governance.flows[0].repairs, 0);
+});
+
+test("L2 does not spend another review on an unchanged repair or claim tests ran", async () => {
+  const { project: { id: projectId } } = await apply("addProject", { name: "Repair", path: project("repair") });
+  await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 2, paused: false, paths: ["src"], files: ["src/app.js"] } });
+  const before = calls().length, id = randomUUID();
+  writeFileSync(log + ".no-change", "");
+  try {
+    await apply("submitRequirement", { projectId, id, title: "keep 为 302", implement: true, size: "bug" }, { kick() {} });
+    await run(projectId, id);
+  } finally {
+    unlinkSync(log + ".no-change");
+  }
+  const { tasks } = await apply("snapshot", { projectId }), task = tasks.find((t) => t.id === id), made = calls().slice(before);
+  assert.equal(task.status, "review", task.result);
+  assert.deepEqual(made.map((c) => c.kind), ["design", "dev", "review", "dev", "dev", "review", "validate"]);
+  assert.match(made[4].prompt, /本轮没有改变代码.*keep 应为 302/s);
+  assert.match(made[5].prompt, /\+const keep = 302;/);
+  assert.match(made[6].prompt, /未运行测试/);
+});
+
+test("worker resumes only the missing verdict and recovers verified child deliveries", async () => {
+  const { project: { id: projectId } } = await apply("addProject", { name: "Recovery", path: project("recovery") });
+  const id = randomUUID(), before = calls().length, marker = log + ".interrupt-validation";
+  await apply("saveAutomation", { projectId, confirmed: true, automation: {
+    level: 3, paused: false, paths: ["src"], files: ["src/app.js"], test: "test" } });
+  await apply("submitRequirement", { projectId, id, title: "调整 shown 上限", implement: true }, { kick() {} });
+  writeFileSync(marker, "");
+  try { await run(projectId, id); } finally { unlinkSync(marker); }
+  const first = (await apply("snapshot", { projectId })).tasks.find(t => t.id === id);
+  assert.equal(first.status, "failed");
+  assert.equal(first.children.length, 3);
+  await apply("retryRequirement", { projectId, taskId: id, expectedAt: first.updatedAt }, { kick() {} });
+  await run(projectId, id);
+  const { tasks } = await apply("snapshot", { projectId }), parent = tasks.find(t => t.id === id);
+  assert.equal(parent.status, "review", parent.result);
+  assert.deepEqual(parent.children, first.children);
+  for (const child of parent.children) assert.equal(tasks.find(t => t.id === child).status, "review");
+  assert.deepEqual(calls().slice(before).map(c => c.kind), ["design", "dev", "tester", "review", "validate", "validate"]);
 });

@@ -12,6 +12,14 @@ export const sizes = { bug: 20000, ui: 60000, api: 80000, feature: 100000, compl
 // Output reserved per role, thinking included: a developer answer measured 26,469 output tokens, 20,390 of them thinking.
 const reserves = { fullstack: 24000, refactor: 24000, architect: 4000, arbitrator: 1500, review: 2000, tester: 2000 };
 export const outputReserve = (role) => reserves[role] ?? 4000;
+// Short Codex replies still incur the CLI's fixed context. Allow for it even on a verdict.
+export function callReserve(role, provider, repair = false, economy = false) {
+  const allowance = repair && ["fullstack", "refactor"].includes(role) ? 12000 : outputReserve(role);
+  const overhead = provider === "codex" ? (economy ? 3500 : 5500) : 0;
+  return Math.max(allowance, overhead);
+}
+export const focusedRepair = f => !!(f?.config.economy && f.codeVersion && f.activeBug &&
+  f.bugs.some(b => b.id === f.activeBug && b.status === "OPEN" && b.testId !== "implementation"));
 const fmt = (n) => Math.round(n).toLocaleString("en-US"), stop = (reason) => check(false, reason);
 const tighten = (c, k, v) => (c[k] = Math.min(c[k] || Infinity, v));
 
@@ -152,14 +160,24 @@ export function reserveBudget(path, job, feature, role, route, prompt) {
       else if (v && k !== "economy") tighten(c, k, v);
     }
     const bug = f?.activeBug ?? "", { total, spent, agent, perBug, usd, calls } = usage(db, p, feature, role, bug);
-    const amount = estimateTokens(prompt) + outputReserve(role), cost = c.usdPerMillion ? (amount * c.usdPerMillion) / 1e6 : null;
+    // Only a focused correction to an existing tree can use the smaller developer reserve.
+    // Invalid first replies and new implementations keep the full allowance.
+    const amount = estimateTokens(prompt) + callReserve(role, route.provider, focusedRepair(f), c.economy);
+    const cost = c.usdPerMillion ? (amount * c.usdPerMillion) / 1e6 : null;
     if (amount > c.requestTokens)
       return { deny: "单次请求约 " + fmt(amount) + " Token，超过上限 " + fmt(c.requestTokens) + " Token。请减少上下文、拆分需求或在「执行治理」调高上限" };
     const ratio = Math.max(spent / c.featureTokens, c.projectTokens ? total / c.projectTokens : 0, c.maxUSD ? usd / c.maxUSD : 0);
+    // Only a final TL call backed by all other current-tree gates may spend the closing buffer.
+    const closing = role === "tl" && f?.phase === "VALIDATING" && f.codeVersion && f.requiredGates?.at(-1) === "tl" &&
+      f.requiredGates.slice(0, -1).every((name) => {
+        const g = f.gates?.findLast(gate => gate.name === name);
+        return g?.codeVersion === f.codeVersion && g.pass === true && g.evidence;
+      });
+    const fraction = closing ? 1 : 0.95;
     const deny = calls >= c.maxCalls ? "模型调用次数耗尽"
-      : spent + amount > c.featureTokens * 0.95
+      : spent + amount > c.featureTokens * fraction
         ? "需求预算不足：本次约 " + fmt(amount) + " Token，已用 " + fmt(spent) + " / 上限 " + fmt(c.featureTokens) + " Token（预留 5% 收尾）"
-      : c.projectTokens && total + amount > c.projectTokens * 0.95 ? "项目预算不足"
+      : c.projectTokens && total + amount > c.projectTokens * fraction ? "项目预算不足"
       : agent + amount > c.agentTokens ? "成员预算不足：" + role + " 本次约 " + fmt(amount) + " Token，已用 " + fmt(agent) + " / 上限 " + fmt(c.agentTokens) + " Token"
       : bug && perBug + amount > c.bugTokens ? "缺陷预算不足：修复 " + bug + " 本次约 " + fmt(amount) + " Token，已用 " + fmt(perBug) + " / 单个缺陷上限 " + fmt(c.bugTokens) + " Token"
       : c.maxUSD && (!cost || cost + usd > c.maxUSD * 0.95) ? "费用预算不足或未配置费率"
@@ -186,7 +204,10 @@ export function settleUsage(r, tokens) {
     // Member, bug and project limits are enforced before each call (reserveBudget), so going over here only stops the next
     // call. Marking the flow exhausted after the fact threw away answers already paid for. The requirement total and the
     // cost ceiling stay hard limits.
-    if (f.tokens >= l.featureTokens * 0.95) f.exhausted = "需求预算不足，已保存执行记录";
+    // The 5% buffer stops new dispatches. A final verdict that actually fits the hard cap
+    // must still be validated and saved, even when it consumed some of that buffer.
+    if (f.tokens > l.featureTokens) f.exhausted = "需求预算不足，已保存执行记录";
+    if (l.projectTokens && t.total > l.projectTokens) f.exhausted = "项目预算不足，已保存执行记录";
     if (l.maxUSD && t.usd >= l.maxUSD * 0.95) f.exhausted = "费用预算耗尽";
     write(db, r.p, f);
   });
@@ -241,10 +262,10 @@ function registerBug(data, failure) {
   bug.observations = [...bug.observations, { at: iso(), codeVersion, evidence }].slice(-3);
   return { bug, bugs, repeat };
 }
-export function addGate(flow, name, pass, evidence) {
+export function addGate(flow, name, pass, evidence, complete = false) {
   if (!flow) return;
   const { gates = [], codeVersion } = flow.data();
-  flow.update({ gates: [...gates, { name, pass, evidence, codeVersion }] });
+  flow.update({ gates: [...gates, { name, pass, evidence, codeVersion, ...(complete && { complete }) }] });
 }
 export function validateCompletion(data, required, version) {
   const req = data.requirements.at(-1);

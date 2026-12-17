@@ -3,12 +3,12 @@
   "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
   "id": "42d960c2-129e-425c-a91e-108f5c940def",
   "section": "checkpoints",
-  "updatedAt": "2026-12-16T21:59:21.105Z",
+  "updatedAt": "2026-12-16T22:28:39.189Z",
   "data": {
-    "phase": "BLOCKED",
+    "phase": "BUDGET_EXHAUSTED",
     "delivery": "",
     "title": "在任务看板添加多选功能 以便于一次性选多个任务进行编辑",
-    "repairs": 0,
-    "codeVersion": ""
+    "repairs": 4,
+    "codeVersion": "76f7fef51d4b302aac6f68566f36511f5deab211"
   }
 }

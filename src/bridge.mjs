@@ -6,7 +6,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sensitive, STATUSES } from "./util.mjs";
+import { digest, sensitive, STATUSES } from "./util.mjs";
 import { defaultAgents } from "./catalog.mjs";
 
 const LIMIT = 512 * 1024, TOTAL = 16 << 20, STALE = "工单已由他人更新，请刷新";
@@ -123,16 +123,19 @@ function ticket(file, projectId) {
     ["task", "report", "requirement", "subtask"].includes(t.kind) && safe(t.description, 16000) && Array.isArray(t.events) &&
     t.events.length > 0 && (t.kind !== "subtask" || (id(t.parentId) && t.parentId !== t.id)));
   let last = "";
-  const events = t.events.map(({ agentId, title, status, message, at, source }) => {
+  const events = t.events.map(({ agentId, title, status, message, at, source, priority }) => {
+    check(priority === undefined || ["", "P0", "P1", "P2", "P3"].includes(priority), "未知优先级");
     check(id(agentId) && named(title, 512) && safe(message, 16000) && STATUSES.includes(status) && time(at) &&
       at === new Date(at).toISOString() && at >= last);
     last = at;
-    return { id: t.id, agentId, title, status, message, at, source: source === "manual" ? "manual" : "project", kind: "shared" };
+    return { id: t.id, agentId, title, status, message, at, ...(priority !== undefined && { priority }), source: source === "manual" ? "manual" : "project", kind: "shared" };
   });
   const z = events.at(-1);
   check(t.status === z.status && t.updatedAt === z.at && t.title === z.title && t.agentId === z.agentId,
     "工单状态与末条事件不一致，请先解决冲突");
-  return { id: t.id, kind: t.kind, description: t.description, parentId: t.kind === "subtask" ? t.parentId : undefined, events };
+  // Shared edits may have the same timestamp. This version never goes into the ticket.
+  return { id: t.id, kind: t.kind, description: t.description, parentId: t.kind === "subtask" ? t.parentId : undefined,
+    version: digest(JSON.stringify(t)), events };
 }
 export function readBridge(path, { ticketsOnly = false } = {}) {
   const [p, d] = open(path);
@@ -183,7 +186,7 @@ function linkedFiles(path, roots) {
   return [...found.values()];
 }
 
-export function publish(path, event, { kind = "task", parentId, history = [], expectedAt, expectedProject } = {}) {
+export function publish(path, event, { kind = "task", parentId, history = [], expectedAt, expectedProject, expectedTicket } = {}) {
   const [p, d] = open(path, expectedProject), dir = d && join(d, "tickets");
   if (!p) return;
   check(id(event.id) && id(event.agentId) && STATUSES.includes(event.status), "工单标识或状态无效");
@@ -194,14 +197,17 @@ export function publish(path, event, { kind = "task", parentId, history = [], ex
     check(kind !== "task", "请从共享工单移除敏感信息与本机路径");
     return "内容仅限本机";
   };
-  const entry = ({ at, agentId, title, status, message }, manual) =>
-    ({ at, agentId, title: scrub(title, 512), status, message: scrub(message), source: manual ? "manual" : "project" });
+  const entry = ({ at, agentId, title, status, message, priority }, manual) => {
+    check(priority === undefined || ["", "P0", "P1", "P2", "P3"].includes(priority), "未知优先级");
+    return { at, agentId, title: scrub(title, 512), status, message: scrub(message), ...(priority !== undefined && { priority }), source: manual ? "manual" : "project" };
+  };
   locked(file, () => {
     const old = stat(file) && ticket(file, p.id);
+    check(expectedTicket === undefined || (old?.version ?? null) === expectedTicket, STALE);
     check(kind !== "report" || !["requirement", "subtask"].includes(old?.kind), "自动任务只能通过调度器更新");
     check(!old || !expectedAt || old.events.at(-1).at <= expectedAt, STALE);
     const events = (old?.events ?? history).map((e) => entry(e, e.source === "manual")), last = events.at(-1);
-    if (last?.at === event.at && last.status === event.status && last.agentId === event.agentId) return;
+    if (last?.at === event.at && last.status === event.status && last.agentId === event.agentId && last.priority === event.priority) return;
     check(!last || last.at <= event.at, STALE);
     const next = entry(event, event.kind === "manual"), { title, agentId, status, at } = next;
     write(file, { schemaVersion: 1, projectId: p.id, id: event.id, kind: old?.kind ?? kind, parentId: old?.parentId ?? parentId, title,

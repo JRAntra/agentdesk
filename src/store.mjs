@@ -55,16 +55,27 @@ function open() {
 }
 
 function collect(db, p, pendingOnly, tickets = []) {
-  const tasks = new Map(), seen = new Set(), key = (id, at) => JSON.stringify([id, at]);
+  const tasks = new Map(), local = new Map(), key = (id, at) => JSON.stringify([id, at]);
   const rows = db.prepare("SELECT data FROM changes WHERE project=? ORDER BY rowid").all(p).map(({ data }) => {
     const row = JSON.parse(data);
     row.manual = row.source === "manual" || row.kind === "manual";
-    seen.add(key(row.id, row.at));
+    local.set(key(row.id, row.at), row);
     return row;
   });
-  for (const t of tickets) for (const e of t.events) if (!seen.has(key(t.id, e.at))) rows.push({ ...e, description: t.description });
+  for (const t of tickets) for (const e of t.events) {
+    const copy = local.get(key(t.id, e.at));
+    if (!copy) rows.push({ ...e, description: t.description });
+    // A shared edit can have the same timestamp as its local mirror. Preserve an
+    // explicit clear and keep one history entry. Missing fields carry no change.
+    else if (e.priority !== undefined) copy.priority = e.priority;
+  }
+  const priorityAt = new Map();
   for (const row of rows) {
-    const task = tasks.get(row.id) ?? tasks.set(row.id, { id: row.id, events: [], description: "" }).get(row.id);
+    const task = tasks.get(row.id) ?? tasks.set(row.id, { id: row.id, events: [], description: "", priority: "" }).get(row.id);
+    if (row.priority !== undefined && row.at >= (priorityAt.get(row.id) ?? "")) {
+      task.priority = row.priority;
+      priorityAt.set(row.id, row.at);
+    }
     if (row.description) task.description = row.description;
     if (!pendingOnly) task.events.push(row);
     else if (!task.updatedAt || row.at >= task.updatedAt) Object.assign(task, { title: row.title, status: row.status, agentId: row.agentId, updatedAt: row.at });
@@ -92,6 +103,7 @@ function collect(db, p, pendingOnly, tickets = []) {
     const task = tasks.get(t.id);
     if (!task) continue;
     task.shared = true;
+    task.ticketVersion = t.version;
     task.description ||= t.description;
     if (t.kind === "requirement") Object.assign(task, { isRequirement: true, children: task.children ?? [] });
     if (t.parentId) {
@@ -158,7 +170,8 @@ function execute(db, action, payload, dispatch) {
   const saveRow = (row, old) => {
     if (!link) return q("INSERT INTO changes VALUES(?,?,?)").run(p, row.id, JSON.stringify(row));
     need(!old?.shared || !(old.isRequirement || old.parentId) || old.localExecution, "别处执行的需求只读，请由执行者验收");
-    publish(link.path, row, { expectedProject: link.expectedProject, expectedAt: old?.updatedAt, history: old?.events ?? [] });
+    publish(link.path, row, { expectedProject: link.expectedProject, expectedAt: old?.updatedAt,
+      expectedTicket: old?.ticketVersion ?? null, history: old?.events ?? [] });
   };
   switch (action) {
     case "pending":
@@ -209,17 +222,22 @@ function execute(db, action, payload, dispatch) {
       const old = action === "updateTask" ? tasks.find((t) => t.id === payload.taskId) : undefined, req = old?.isRequirement;
       need(old || action === "addTask", "任务不存在");
       need(!old || payload.expectedAt === undefined || old.updatedAt === payload.expectedAt, "任务已更新，请刷新后重试");
+      need(!old || payload.expectedTicket === undefined || (old.ticketVersion ?? null) === payload.expectedTicket, "任务已更新，请刷新后重试");
       const agentId = old && payload.agentId == null ? old.agentId : field(payload.agentId, 128), status = old ? payload.status : "todo";
       need(agents.some((a) => a.id === agentId) || agentId === old?.agentId, "成员不存在");
       need(STATUSES.includes(status), "未知状态");
+      const { priority } = payload;
+      need(priority === undefined || ["", "P0", "P1", "P2", "P3"].includes(priority), "未知优先级");
       if (req || old?.parentId) {
+        need(priority === undefined || priority === old.priority, "自动任务不能修改优先级");
         const root = req ? old : tasks.find((t) => t.id === old.parentId);
         need(root?.status !== "running" && old.status === "review" && status === "done" && agentId === old.agentId && payload.expectedAt === old.updatedAt,
           "自动任务只能验收待审核的交付");
       }
       const row = { id: old?.id ?? randomUUID(), title: old?.title ?? field(payload.title, 512), source: old?.source ?? "manual", agentId, status,
         at: later(old?.updatedAt), description: old?.description ?? field(payload.description, 16000, false),
-        message: old ? field(payload.message, 16000, false) : "创建任务", kind: "manual" };
+        message: old ? field(payload.message, 16000, false) : "创建任务", kind: "manual",
+        ...(priority !== undefined && { priority }) };
       if (req) {
         const f = readFlow(db, p, old.id);
         if (f?.level >= 2) {

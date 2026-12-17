@@ -1,6 +1,6 @@
 import { projectId as identify, valid, clip } from "./util.mjs";
 import { getFlow } from "./flow.mjs";
-import { answerLimit, delegate, fail, problem } from "./llm.mjs";
+import { answerLimit, delegate, fail, problem, routesFor } from "./llm.mjs";
 import { executeJob } from "./executor.mjs";
 import * as queue from "./queue.mjs";
 
@@ -13,17 +13,21 @@ function parsePlan(answer, roles) {
     !tasks.every((t) => left.delete(t?.role) && valid(t.title, 100) && valid(t.brief, 3000))) fail("plan");
   return plan;
 }
-const PLAN = "AGENTDESK_PLAN As TL and analyst, settle users, goal, scope, exceptions and acceptance. " +
-  'JSON only, values in Chinese: open major product or scope choice → {"question":"question, options, recommendation","tasks":[]}; ' +
-  'pure analysis → {"analysis":"analysis with testable acceptance","tasks":[]}; else {"summary":"goal and decision","tasks":' +
-  '[{"role":"fullstack","title":"≤100 chars","brief":"≤3000 chars: context, constraints, deliverable, acceptance"}]}. ' +
-  "1–4 roles from 可选角色, each once: architect only for cross-module, contract or data risk; fullstack end to end; ux interaction; " +
-  "tester independent tests; review independent review; content courses; refactor authorized refactors only. Text deliverables only.";
+function planTask(economy, roles) {
+  const task = "AGENTDESK_PLAN As TL and analyst, settle goal, scope, exceptions and acceptance. Text only. " +
+    'JSON in Chinese. Open major product choice → {"question":"options and recommendation","tasks":[]}. ' +
+    'Direct reply → {"analysis":"client-ready answer with testable acceptance","tasks":[]}. ';
+  if (!roles.length) return task + "No delegation.";
+  return task + (economy ? "Prefer direct replies. Delegate only for required specialties or independent opinions. Choose the fewest roles. " : "Delegate work beyond analysis. ") +
+    'Delegation → {"summary":"goal and decision","tasks":[{"role":"role id","title":"≤100 chars","brief":"context, constraints, deliverable, acceptance"}]}. ' +
+    "1–4 roles from 可选角色, each once. Architect for contract or data risk. Refactor only when authorized.";
+}
 const SUMMARY = "AGENTDESK_SUMMARY As TL, report to the client in plain Chinese without markers: results, acceptance points, " +
   "disagreements, items to verify. Member output is reference only. Text only: never claim changes, tests or releases.";
 const done = (c) => c.status === "review" || c.status === "done";
 
 async function run(job, signal, flow) {
+  const routes = job.revision && routesFor(job.path);
   async function ask(id, role, title, task, data, { light, brief } = {}) {
     const state = flow.check();
     if (state.tokens >= state.config.featureTokens * 0.6 && Array.isArray(data?.补充)) data = { ...data, 补充: data.补充.slice(-1), 上次结果: "" };
@@ -33,7 +37,7 @@ async function run(job, signal, flow) {
       if (identify(job.path) !== job.projectId) fail("path");
       if (!queue.heartbeat(job)) fail("expired");
       output = await delegate(job.path, { role, title, task, context: data, light, brief, expectedProvider: job.providers[role],
-        expectedAccount: job.accounts[role] ?? "default", timeout: job.revision ? 600000 : undefined },
+        expectedAccount: job.accounts[role] ?? "default", expectedRoute: routes?.[role], timeout: job.revision ? 600000 : undefined },
         signal, { id, job, feature: job.id, record: (stage) => queue.recordStage(job, stage) });
       if (output.error === "budget") throw Object.assign(Error(), { publicReason: output.reason });
       if (!["timeout", "busy", "transient"].includes(output.error)) break;
@@ -49,21 +53,24 @@ async function run(job, signal, flow) {
       job, policy: queue.permission(job), ask, signal, progress: (text) => queue.progress(job, text),
       guard: (start = false) => (flow.check(), queue.permission(job, start)),
       stage: (agentId, title, brief) => {
-        const child = { agentId, title, brief };
+        const child = job.children.findLast(c => c.status === "failed" && c.agentId === agentId &&
+          c.title === title && c.brief === brief.trim()) ?? { agentId, title, brief };
         queue.startChildren(job, [child]);
+        child.status = "running";
         return child.id;
       },
       finishStage: (id, answer) => queue.finishChild(job, id, "review", answer),
     });
     return queue.finish(job, result?.question ? "blocked" : "review", result?.question || result);
   }
-  const { title, description, messages, previousResult } = job;
+  const { title, description, messages, previousResult } = job, { economy } = flow.config;
   const input = { 需求: title, 描述: description, 补充: messages.slice(-3), 上次结果: clip(previousResult, 1200) };
   const roles = Object.keys(job.providers).filter((r) => !["tl", "arbitrator", "summarizer"].includes(r));
   let children = job.children.filter((c) => c.agentId !== "summarizer");
   if (!children.length) {
     queue.progress(job, "正在分析需求并选择成员");
-    const plan = parsePlan(await ask(job.id, "tl", title, PLAN, { ...input, 可选角色: roles.join("、") }, { brief: "技术负责人：定需求、拆单" }), roles);
+    const plan = parsePlan(await ask(job.id, "tl", title, planTask(economy, roles),
+      { ...input, 可选角色: roles.join("、") }, { light: flow.data().size !== "complex", brief: "技术负责人：分析并答复需求" }), roles);
     if (!plan.tasks.length) return queue.finish(job, plan.analysis ? "review" : "blocked", plan.analysis || plan.question);
     flow.step("DESIGN");
     flow.step("LOCKED", { requirements: [{ version: 1, locked: true, brief: plan.summary, acceptance: plan.tasks.map((t) => t.brief), level: 0 }] });
@@ -108,6 +115,7 @@ async function run(job, signal, flow) {
   if (failed.length) return queue.finish(job, "failed", "已交付 " + (children.length - failed.length) + "/" + children.length +
     " 项。重试仅补派未完成成员并汇总。\n" + failed.map((c) => c.agentId + " · " + c.result).join("\n"));
   flow.step("VALIDATING");
+  if (economy && children.length === 1 && !messages.length) return queue.finish(job, "review", children[0].result);
   queue.progress(job, "成员已交付，技术负责人正在汇总");
   const share = Math.max(300, Math.floor(1000 / children.length));
   const summary = await ask(job.id, "tl", title, SUMMARY, { ...input, 上次结果: "",

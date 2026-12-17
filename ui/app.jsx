@@ -430,7 +430,7 @@ function Limits({ config, effective, run, busy }) {
     for (const k of changes) values[k] = Number(draft[k]);
     if (await run("saveGovernance", { config: values })) setDraft({});
   }}>
-    <p>本机设置用于此项目，项目文件可以收紧上限。提高预算后请在任务详情中明确重试。省 Token 模式让对话、汇总、验收等轻量调用使用最低推理等级。</p>
+    <p>本机设置用于此项目，项目文件可以收紧上限。提高预算后请在任务详情中明确重试。省 Token 模式下，TL 优先直接答复文本需求，开发成员按需读取片段，简单缺陷和轻量调用使用最低推理等级。独立测试与审查要求保持不变。</p>
     {limits.map(([name, fields]) => <section key={name}><h3>{name}</h3><div>{fields.map(([k, caption]) => <label key={k}>{caption}
       <input type="number" value={draft[k] ?? config[k] ?? ""} name={k} min={zeroOk.includes(k) ? 0 : 1} max={k === "economy" ? 1 : 1e9} step={["maxUSD", "usdPerMillion"].includes(k) ? "any" : 1}
         onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} required />{effective[k] !== config[k] && <small>项目限制 {fmt(effective[k])}</small>}</label>)}</div></section>)}
@@ -549,7 +549,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
   const [text, setText] = useState(""), [title, setTitle] = useState(""), [size, setSize] = useState("feature"), [requirement, setRequirement] = useState(uuid),
     [problem, setProblem] = useState(""), [clearing, setClearing] = useState(false), [implementOn, setImplementOn] = useState(true), thread = useRef(), box = useRef(), form = useRef();
   const enabled = (p.automation?.level || 0) > 0 && !p.automation.paused, leadReady = !!activeRoute(lead);
-  const teamReady = leadReady && agents.some((a) => a.id !== "tl" && activeRoute(a)), waiting = chat.some((m) => m.state === "pending");
+  const waiting = chat.some((m) => m.state === "pending");
   const dictation = useDictation((s) => setText((o) => ((o && !/\s$/.test(o) ? o + " " : o) + s.trim()).slice(0, 4000)), setProblem);
   const requesting = mode === "requirement", last = chat.at(-1);
   useEffect(() => { const el = thread.current; if (el) el.scrollTop = el.scrollHeight; }, [chat.length, last?.id, last?.state]);
@@ -575,7 +575,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
   function keydown(e) {
     if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || (requesting && !(e.metaKey || e.ctrlKey))) return;
     e.preventDefault();
-    if (!busy) requesting ? teamReady && submit() : leadReady && !waiting && send();
+    if (!busy && leadReady) requesting ? submit() : !waiting && send();
   }
   const adopt = (x) => { setMode("requirement"); setTitle(x.title); setText(x.description || x.title); };
   function bubble(m, i) {
@@ -603,7 +603,7 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
       {chat.length > 0 && <button className="link" disabled={busy || waiting} onBlur={() => setClearing(false)}
         onClick={async () => { if (!clearing) return setClearing(true); setClearing(false); await run("clearChat"); }}>{clearing ? "确认清空本机对话？" : "清空对话"}</button>}</div>
     <div className="chat-thread" ref={thread} aria-live="polite">{chat.length ? chat.map(bubble) : <div className="chat-welcome"><MessagesSquare /><h2>和 TL 对话</h2>
-      <p>TL 结合工单和代码库回答进度、实现现状和功能位置。需要团队动手时切换到「提需求」，TL 会拆分、派工并在这里回报进度。</p>
+      <p>TL 结合工单和代码库回答进度、实现现状和功能位置。需要团队动手时切换到「提需求」，TL 会按需派工并在这里回报进度。</p>
       {!codeAccess && <p className="muted">当前 TL 只能看到文件列表和提交记录。勾选「允许查阅代码」后可读取相关代码再回答。</p>}
       <div className="chat-asks">{quickAsks.map((a) => <button key={a} className="btn" disabled={busy || !leadReady} onClick={() => send(a)}>{a}</button>)}</div></div>}</div>
     <form ref={form} className={"chat-compose" + (requesting ? " requesting" : "")} onSubmit={(e) => { e.preventDefault(); requesting ? submit() : send(); }}>
@@ -618,11 +618,38 @@ function Chat({ project: p, chat, tasks, agents, busy, run, show, go, mode, setM
         <div className="flex chat-tools"><button type="button" className={"icon mic" + (dictation.listening ? " on" : "")} disabled={!dictation.supported} aria-pressed={dictation.listening}
           aria-label={dictation.listening ? "停止语音输入" : "语音输入"} title={dictation.supported ? "语音输入（由浏览器的语音识别服务转写，发送前可修改）" : "当前浏览器不支持语音输入"} onClick={dictation.toggle}>
           {dictation.listening ? <MicOff /> : <Mic />}</button>{dictation.listening && <span className="chat-rec">正在录音</span>}
-          <button className="btn primary" disabled={busy || (!text.trim() && !(requesting && title.trim())) || (requesting ? !teamReady : !leadReady || waiting)}>
+          <button className="btn primary" disabled={busy || (!text.trim() && !(requesting && title.trim())) || !leadReady || (!requesting && waiting)}>
             {requesting ? <Sparkles /> : <Send />}{requesting ? submitLabel(p.automation, implementOn) : waiting ? "等待回复" : "发送"}</button></div></div>
-      {!(requesting ? teamReady : leadReady) && <button className="link" type="button" onClick={() => go(2)}>{requesting ? "请先配置 tl 和至少一位其他成员的派工模型" : "请先配置 TL 的派工模型"}<ArrowRight /></button>}
+      {!leadReady && <button className="link" type="button" onClick={() => go(2)}>请先配置 TL 的派工模型<ArrowRight /></button>}
       {problem && <div role="alert">{problem}</div>}
       {!requesting && <p className="chat-privacy">对话只保存在本机。每次回复会把近期对话、工单摘要和代码库概况发送给 TL 的模型并消耗额度；开启「允许查阅代码」后还会发送相关代码片段。</p>}</form></div>;
+}
+
+const priorities = ["P0", "P1", "P2", "P3"];
+const priorityOptions = () => <><option value="">清空</option>{priorities.map((v) => <option key={v} value={v}>{v}</option>)}</>;
+const selectable = (t) => !t.isRequirement && !t.parentId && t.status !== "running";
+
+function BatchEdit({ rows, people, busy, close, submit }) {
+  const [agentId, setAgentId] = useState(""), [status, setStatus] = useState(""), [priority, setPriority] = useState("unchanged");
+  const common = rows.every((t) => t.agentId === rows[0].agentId) ? rows[0].agentId : undefined;
+  const changed = rows.filter(t => (agentId && agentId !== t.agentId) || (status && status !== t.status) ||
+    (priority !== "unchanged" && priority !== (t.priority ?? "")));
+  return <Dialog title="批量编辑" close={close}>
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      if (changed.length && !busy) submit(changed, { ...(agentId && { agentId }), ...(status && { status }), ...(priority !== "unchanged" && { priority }) });
+    }}>
+      <p>已选 {rows.length}</p>
+      <label>负责人<select name="agentId" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+        <option value="">不变</option>{people(false, common)}</select></label>
+      <label>任务状态<select name="status" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <option value="">不变</option>{Object.entries(states).map(([s, n]) => <option key={s} value={s}>{n}</option>)}</select></label>
+      <label>优先级<select name="priority" value={priority} onChange={(e) => setPriority(e.target.value)}>
+        <option value="unchanged">不变</option>{priorityOptions()}</select></label>
+      <footer><button type="button" className="btn" disabled={busy} onClick={close}>取消</button>
+        <button type="submit" className="btn primary" disabled={busy || !changed.length}>确认修改</button></footer>
+    </form>
+  </Dialog>;
 }
 
 // ---- The app shell.
@@ -631,6 +658,8 @@ function App() {
     [owner, setOwner] = useState(""), [date, setDate] = useState(today), [error, setError] = useState(""), [busy, setBusy] = useState(false), [toast, setToast] = useState(""),
     [synced, setSynced] = useState(""), [chatMode, setChatMode] = useState("chat"), [profiles, setProfiles] = useState([]);
   const lock = useRef(false), syncFailed = useRef(false), seq = useRef(0), timer = useRef(), search = useRef(), main = useRef(), runRef = useRef(), goRef = useRef();
+  const [selected, setSelected] = useState([]), [batchResult, setBatchResult] = useState(""), [refreshError, setRefreshError] = useState("");
+  const pendingRetry = useRef(null);
   // Stable references keep the memoized automation form from re-rendering on every poll.
   const [stableRun] = useState(() => (...a) => runRef.current(...a)), [openTeam] = useState(() => () => goRef.current(2));
   const { project: p, projects = [], tasks = [] } = data || {}, agents = p?.agents || [], tickets = tasks.filter((t) => t.shared);
@@ -638,6 +667,52 @@ function App() {
   useEffect(() => { if (page === 2 || page === 10) desk("listAccounts", {}).then(setProfiles, () => setProfiles([])); }, [page, p?.id]);
   const flows = p?.governance?.flows || [], flowMap = new Map(flows.map((f) => [f.id, f])), flowFor = (t) => flowMap.get(t?.parentId || t?.id);
   const notify = (t) => { setToast(t); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(""), 2400); };
+  function resetBatch() {
+    pendingRetry.current = null;
+    setSelected([]); setBatchResult(""); setRefreshError("");
+  }
+  function restoreFailures(res) {
+    const retry = pendingRetry.current;
+    if (!retry) return;
+    if (retry.projectId !== res.project?.id) return resetBatch();
+    pendingRetry.current = null;
+    setRefreshError("");
+    setSelected((res.tasks || []).filter((t) => selectable(t) && retry.ids.includes(t.id)).map((t) => t.id));
+  }
+  useEffect(() => {
+    if (!selected.length) return;
+    const visible = new Set(tasks.filter((t) => selectable(t) && matches(t)).map((t) => t.id));
+    const next = selected.filter((id) => visible.has(id));
+    if (next.length !== selected.length) setSelected(next);
+  }, [data, owner, status, q, selected]);
+  async function submitBatch(projectId, rows, changes) {
+    if (lock.current || pendingRetry.current || projectId !== p?.id) return;
+    lock.current = true; setBusy(true);
+    const request = ++seq.current, failures = [];
+    try {
+      for (const t of rows) {
+        try {
+          await desk("updateTask", { projectId, taskId: t.id, expectedAt: t.updatedAt, expectedTicket: t.ticketVersion ?? null, status: t.status, ...changes });
+        } catch (e) { failures.push({ id: t.id, reason: `${t.title}（${t.id}）：${err(e)}` }); }
+      }
+      if (request !== seq.current) return;
+      setSelected([]);
+      setBatchResult([`成功 ${rows.length - failures.length}，失败 ${failures.length}`, ...failures.map((f) => f.reason)].join("\n"));
+      pendingRetry.current = { projectId, ids: failures.map((f) => f.id) };
+      try {
+        const res = await desk("snapshot", { projectId });
+        if (request !== seq.current) return;
+        if (res.project?.id !== projectId) go(0);
+        restoreFailures(res);
+        setData(res); setSynced(new Date().toTimeString().slice(0, 8));
+        syncFailed.current = false; setError("");
+      } catch (e) {
+        setSynced(""); setRefreshError(`刷新失败：${err(e)}，请等待同步恢复后重试`);
+      }
+    } finally {
+      setModal(null); lock.current = false; setBusy(false);
+    }
+  }
   function go(n, s = "", a = "") {
     setPage(n); setStatus(s); setOwner(a); setQ(""); setModal(null); setError(""); main.current?.scrollTo(0, 0);
     if (n === 4) setDate(today());
@@ -652,7 +727,8 @@ function App() {
       const res = await desk(action, { ...(p && { projectId: p.id }), ...payload });
       if (request !== seq.current) return;
       if (!writing && syncFailed.current) { setError(""); syncFailed.current = false; }
-      if (res.project?.id !== p?.id) go(0);
+      if (res.project?.id !== p?.id) { resetBatch(); go(0); }
+      else if (action === "snapshot") restoreFailures(res);
       setData(res);
       setSynced(new Date().toTimeString().slice(0, 8));
       if (!writing) return res;
@@ -682,8 +758,12 @@ function App() {
   const copy = async (t) => { try { await desk("copyText", { text: t }); notify("已复制到剪贴板"); } catch (e) { setError(err(e)); } };
   const show = (t) => open("task", t);
   const counts = Object.fromEntries(Object.keys(states).map((s) => [s, tasks.filter((t) => t.status === s).length])), issue = counts.blocked + counts.failed;
-  const filtered = tasks.filter((t) => (!owner || owner === t.agentId) && (!status || status === t.status || (status === "issues" && ["blocked", "failed"].includes(t.status))) &&
-    [t.title, t.id, t.description, agent(t.agentId).name, t.model, ...t.events.map((e) => e.message)].join(" ").toLowerCase().includes(q.trim().toLowerCase()));
+  function matches(t) {
+    return (!owner || owner === t.agentId) && (!status || status === t.status || (status === "issues" && ["blocked", "failed"].includes(t.status))) &&
+      [t.title, t.id, t.description, agent(t.agentId).name, t.model, ...t.events.map((e) => e.message)].join(" ").toLowerCase().includes(q.trim().toLowerCase());
+  }
+  const filtered = tasks.filter(matches), eligible = filtered.filter(selectable), chosen = eligible.filter((t) => selected.includes(t.id));
+  const batchDisabled = busy || !!refreshError;
   const events = tasks.flatMap((t) => t.events.map((e) => ({ ...e, task: t }))).sort((a, b) => b.at.localeCompare(a.at));
   const daily = [...new Map(events.filter((e) => day(e.at) === date).reverse().map((e) => [e.task.id, e])).values()].reverse();
   const dailyFlows = governanceDaily(flows.filter((f) => f.updatedAt && day(f.updatedAt) === date));
@@ -697,7 +777,12 @@ function App() {
       <span className="owner"><Avatar agent={{ provider: t.provider ?? (t.events[0]?.kind === "snapshot" ? undefined : agent(t.agentId).provider) }} /><span className="ellipsis">{agent(t.agentId).name}</span></span>
       <Status s={t.status} /><time>{stamp(t.updatedAt)}</time>{!compact && <ChevronRight />}</button>;
   const list = (rows, compact = false) => rows.length ? <div className={compact ? "list compact" : "list"}>{rows.map((t) => compact ? taskRow(t, true)
-    : <div key={t.id} className="task-line">{taskRow(t, false)}{removeButton(t)}</div>)}</div>
+    : <div key={t.id} className="task-line"><span className="task-select-slot">
+        <input type="checkbox" aria-label={`选择 ${t.title}`} disabled={batchDisabled || !selectable(t)} checked={selectable(t) && selected.includes(t.id)}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setSelected((ids) => checked ? [...new Set([...ids, t.id])] : ids.filter((id) => id !== t.id));
+          }} /></span>{taskRow(t, false)}{removeButton(t)}</div>)}</div>
     : <Empty>{tasks.length ? "没有匹配的任务" : "点击「提需求」让团队自动处理，或用「新建任务」手动记录。"}</Empty>;
   const timeline = (rows, mode = "all") => rows.length ? <div className={"timeline " + mode}>{rows.map((e, i) => {
     const short = mode === "short", detail = mode === "detail", Tag = detail ? "div" : "button";
@@ -711,7 +796,6 @@ function App() {
   const nav = (n) => { const [name, Icon] = pages[n]; return <button key={n} className={"nav " + (page === n ? "active" : "")} onClick={() => go(n)}><Icon />{n === 9 ? "PM 对话" : name}</button>; };
   const people = (all = false, id) => [...(all ? [<option key="all" value="">全部成员</option>] : []),
     ...[...new Set([...agents.map((a) => a.id), ...(id ? [id] : []), ...(all ? [...tasks, ...events].map((x) => x.agentId) : [])])].map((x) => <option key={x} value={x}>{agent(x).name}</option>)];
-  const ready = () => activeRoute(agent("tl")) && agents.some((a) => a.id !== "tl" && activeRoute(a));
   function teamCard(a) {
     const cli = entryFor(a)?.cli, account = a.account || "default", profile = profiles.find((x) => x.provider === cli && x.id === account), mine = tasks.filter((t) => t.agentId === a.id);
     return <article key={a.id} className="panel"><button className="person" data-agent-id={a.id} onClick={() => open("agent", a)}>
@@ -734,7 +818,7 @@ function App() {
   function requirementDialog(item, current) {
     const creating = !current, root = current?.isRequirement, historyOnly = current?.shared && !current.localExecution;
     const retry = root && !historyOnly && !current.executed && ["blocked", "failed"].includes(current.status), accept = root && !historyOnly && current.status === "review";
-    const lead = agent("tl"), ok = ready(), parent = tasks.find((t) => t.id === current?.parentId);
+    const lead = agent("tl"), ok = !!activeRoute(lead), parent = tasks.find((t) => t.id === current?.parentId);
     const children = (current?.children || []).map((id) => tasks.find((t) => t.id === id)).filter(Boolean);
     const enabled = (p.automation?.level || 0) > 0 && !p.automation.paused, textOnly = root && (flowFor(current)?.level ?? 0) < 2;
     function submit(ev) {
@@ -766,8 +850,8 @@ function App() {
         {accept && <p>请核对交付。确认验收将更新工单状态，不会自动发布。</p>}</>}
       {(creating || retry) && <div className="intake-note"><div className="flex"><b className="ellipsis">{p.name} · TL</b>
         <span>{activeRoute(lead) ? lead.provider + " · " + lead.model + " · " + lead.effort : "未配置"}</span></div>
-        <p>TL 兼任需求分析，按需派工并汇总；约束和待审交付按任务传给相关成员。提交会使用已配置的模型并消耗额度。</p>
-        {!ok && <button className="link" type="button" onClick={() => go(2)}>请先配置 tl 和至少一位其他成员的派工模型<ArrowRight /></button>}</div>}
+        <p>TL 分析需求，按需派工。执行代码修改时还需配置开发和独立审查成员。提交会使用已配置的模型并消耗额度。</p>
+        {!ok && <button className="link" type="button" onClick={() => go(2)}>请先配置 TL 的派工模型<ArrowRight /></button>}</div>}
       {children.length > 0 && <section><div className="flex"><h3>子任务</h3><small>共 {children.length} 项</small></div>{children.map((c) =>
         <button className="intake-child" key={c.id} type="button" onClick={() => show(c)}><span className="ellipsis">{c.title}<small>{agent(c.agentId).name}</small></span><Status s={c.status} /><ChevronRight /></button>)}</section>}
       {current && <><h3>任务历程</h3>{timeline([...current.events].reverse(), "detail")}</>}
@@ -778,6 +862,8 @@ function App() {
   }
   function dialog() {
     const { type, item: t } = modal, active = tasks.find((x) => x.id === t.id);
+    if (type === "batch") return <BatchEdit rows={t.rows} people={people} busy={busy}
+      close={(e) => { if (lock.current) e?.preventDefault(); else close(); }} submit={(rows, changes) => submitBatch(t.projectId, rows, changes)} />;
     if (type === "shareHistory") {
       const local = tasks.filter((x) => !x.shared);
       return <Dialog title="分享已有任务摘要" close={close}><form onSubmit={(e) => { e.preventDefault(); run("shareHistory", { confirmed: true }); }}>
@@ -802,11 +888,12 @@ function App() {
     if (type === "task" && (t.isRequirement || t.parentId)) return requirementDialog(t, active || t);
     if (type === "project") return <Dialog title="添加项目" close={close} notice={toast}><AddProject run={run} busy={busy} error={error} setError={setError} close={close} current={p} projects={projects} /></Dialog>;
     const edit = type === "agent", task = type === "task";
+    const stale = task && (active?.updatedAt !== t.updatedAt || active?.ticketVersion !== t.ticketVersion);
     function submit(ev) {
       ev.preventDefault();
       const v = Object.fromEntries(new FormData(ev.currentTarget));
       if (edit && !t.id && agents.some((a) => a.id === v.id)) return setError("此成员 ID 已存在");
-      run(edit ? "saveAgent" : task ? "updateTask" : "addTask", edit ? { agent: v, syncDispatch: true, expectedRoute: t.id ? routingKey(t) : null } : task ? { ...v, taskId: t.id, expectedAt: t.updatedAt } : v);
+      run(edit ? "saveAgent" : task ? "updateTask" : "addTask", edit ? { agent: v, syncDispatch: true, expectedRoute: t.id ? routingKey(t) : null } : task ? { ...v, taskId: t.id, expectedAt: t.updatedAt, expectedTicket: t.ticketVersion ?? null } : v);
     }
     const record = () => copy([p.name, t.title, t.description, "任务 ID " + t.id, ...t.events.map((e) => [day(e.at), time(e.at), agent(e.agentId).name, states[e.status], e.message].join(" "))].join("\n"));
     return <Dialog title={edit ? (t.id ? "编辑成员" : "添加成员") : task ? "任务详情" : "新建任务"} close={close} notice={toast}><form onSubmit={submit}>
@@ -816,16 +903,17 @@ function App() {
         <p className="intake-note">{p.bridge?.id ? "工单标题、描述和进度可写入 .agentdesk/，通过 Git 共享。" : "本机任务可在连接项目资料后分享。"}请勿填写密钥、个人信息或其他敏感内容。</p>
         {task ? <><div className="tasktitle"><Status s={t.status} /><h2>{t.title}</h2></div><button type="button" className="link" onClick={() => copy(t.id)}>{t.id}<Copy /></button>
           {t.description && <p className="desc">{t.description}</p>}
-          {active?.updatedAt !== t.updatedAt && <button type="button" className="btn" onClick={() => (active ? show(active) : close())}>有新回报，点击重新载入</button>}</>
+          {stale && <button type="button" className="btn" onClick={() => (active ? show(active) : close())}>有新回报，点击重新载入</button>}</>
           : <label>需求或任务标题<input name="title" maxLength="120" required placeholder="想让团队完成什么？" /></label>}
         <div className={task ? "twocol" : ""}><label>负责人<select name="agentId" defaultValue={t.agentId || agents[0]?.id} required>{people(false, t.agentId)}</select></label>
           {task && <label>任务状态<select name="status" defaultValue={t.status}>{Object.entries(states).map(([s, n]) => <option key={s} value={s}>{n}</option>)}</select></label>}</div>
+        {task && !t.isRequirement && !t.parentId && <label>优先级<select name="priority" defaultValue={t.priority ?? ""}>{priorityOptions()}</select></label>}
         <label>{task ? "进度或决策记录" : "目标与验收条件"}<textarea rows={task ? 2 : 5} maxLength="16000" name={task ? "message" : "description"} placeholder={task ? "补充验收意见、问题或下一步…" : "描述希望看到的结果…"} /></label>
         {task ? <><div className="flex"><h3>任务历程</h3><button type="button" className="link" onClick={record}><Copy />复制记录</button></div>{timeline([...t.events].reverse(), "detail")}</>
           : <p>创建任务不会自动派工。需要团队自动处理时请使用「提需求」。</p>}</>}
       {error && <div role="alert">{error}</div>}
       <footer><button type="button" className="btn" onClick={close}>取消</button>
-        <button className="btn primary" disabled={busy || (task && active?.updatedAt !== t.updatedAt)}>{task ? "保存更新" : edit ? "保存并同步" : "创建任务"}</button></footer></form></Dialog>;
+        <button className="btn primary" disabled={busy || stale}>{task ? "保存更新" : edit ? "保存并同步" : "创建任务"}</button></footer></form></Dialog>;
   }
   const filter = (v, set) => <select aria-label="成员" value={v} onChange={(e) => set(e.target.value)}>{people(true)}</select>;
   const head = (title, n, label) => <div className="flex panelhead"><h2>{title}</h2><button className="link" onClick={() => go(n)}>{label}<ArrowRight /></button></div>;
@@ -867,7 +955,15 @@ function App() {
             <select aria-label="状态" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">全部状态</option>
               {Object.entries(states).map(([s, n]) => <option key={s} value={s}>{n} ({counts[s]})</option>)}<option value="issues">受阻或失败</option></select>
             {filter(owner, setOwner)}<button className="link" onClick={() => go(1)}>清空筛选</button></div>
-            <div className="panel"><div className="task-line labels-line"><div className="row labels"><span>任务 · {filtered.length}</span><span>负责人</span><span>状态</span><span>最后更新</span></div>
+            <div className="batch-actions">
+              <button className="btn" disabled={batchDisabled || !eligible.length} onClick={() => setSelected(eligible.map((t) => t.id))}>全选当前结果</button>
+              <button className="btn" disabled={busy || !chosen.length} onClick={() => setSelected([])}>取消全选</button>
+              <span>已选 {chosen.length}</span>
+              <button className="btn primary" disabled={batchDisabled || !chosen.length} onClick={() => open("batch", { projectId: p.id, rows: chosen.map(({ id, title, agentId, status, priority, updatedAt, ticketVersion }) => ({ id, title, agentId, status, priority, updatedAt, ticketVersion })) })}>批量编辑</button>
+            </div>
+            {batchResult && <div className="batch-result" role="status">{batchResult}</div>}
+            {refreshError && <div className="batch-result" role="alert">{refreshError}</div>}
+            <div className="panel"><div className="task-line labels-line"><span className="task-select-slot" aria-hidden="true" /><div className="row labels"><span>任务 · {filtered.length}</span><span>负责人</span><span>状态</span><span>最后更新</span></div>
               <span className="task-remove-slot" aria-hidden="true" /></div>{list(filtered)}</div></>}
           {page === 2 && <>{teamGroups(agents).map(([name, note, members]) => <section className="team-group" key={name}><h2>{name}</h2>{note && <p>{note}</p>}
             <div className="team">{members.map(teamCard)}</div></section>)}{!agents.length && <Empty>请先添加一位成员</Empty>}</>}
@@ -885,7 +981,7 @@ function App() {
             <div><button className="btn primary">保存设置</button></div></form>}
           {page === 7 && <><Accounts /><Automation key={policyKey(p.automation)} saved={p.automation} run={stableRun} busy={busy} agents={agents} projectId={p.id} onTeam={openTeam} /></>}
           {page === 6 && <article className="panel padded guide"><h2>直接提交需求</h2>
-            <p>在「Agent 团队」配置 tl 和至少一位其他成员，点击「提需求」提交脱敏内容，TL 会拆分、派工并汇总；打开需求可查看子任务、回答问题和验收。默认只生成文本，操作仓库需先配置「账号与自动化」并在提交时勾选授权。「新建任务」只做手动记录。</p>
+            <p>在「Agent 团队」配置 TL 后，点击「提需求」提交脱敏内容。TL 可以直接答复，也可以按需派工。打开需求可查看子任务、回答问题和验收。默认只生成文本，操作仓库需先配置「账号与自动化」并在提交时勾选授权。「新建任务」只做手动记录。</p>
             <div className="flex"><h2>通过 MCP 接入外部 Agent</h2><button onClick={() => copy(guideText())} className="btn"><Copy />复制给技术负责人</button></div>
             <p>Claude Code、Codex 等支持 MCP 的客户端可用下方命令启动 AgentDesk 的 MCP 服务（stdio），只访问本项目。{web() && "请在服务主机的 AgentDesk 目录运行。"}</p>
             <Snippet text={mcpLine} copy={copy} /><p>例如 Claude Code：</p><Snippet text={"claude mcp add agentdesk -- " + mcpLine} copy={copy} /><p>或写入客户端的 MCP 配置：</p><Snippet text={mcpJson} copy={copy} />

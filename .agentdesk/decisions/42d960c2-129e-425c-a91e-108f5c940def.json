@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "projectId": "eb1fe3c6-0e28-4e80-8e04-3456edf6f641",
+  "id": "42d960c2-129e-425c-a91e-108f5c940def",
+  "section": "decisions",
+  "updatedAt": "2026-12-16T22:28:39.189Z",
+  "data": [
+    {
+      "id": "DEC-1",
+      "bugId": "BUG-2",
+      "decision": "FIX_REQUIRED",
+      "codeVersion": "0c05af40c1d753171969160d7236f9ae46b9c314"
+    }
+  ]
+}
