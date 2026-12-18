@@ -44,6 +44,7 @@ function addProject(db, { name, path, projectId, template = "default" }) {
   q("INSERT INTO projects VALUES(?,?,?,?)").run(id, field(meta.name, 120), path, JSON.stringify(roles));
   return id;
 }
+const projectEdits = new Set(["addProject", "updateProject", "saveAgent", "saveGovernance", "saveWorkflow", "saveAutomation", "setCodeAccess", "submitRequirement", "addTask", "updateTask", "removeTask", "removeTasks"]);
 let ready = false;
 function open() {
   const db = connect(), sample = process.env.AGENT_DESK_SAMPLE_ROOT;
@@ -144,7 +145,10 @@ function execute(db, action, payload, dispatch) {
   const q = (sql) => db.prepare(sql);
   let { projectId: p } = payload, bridge, tickets = [], link;
   if (action === "addProject") p = addProject(db, payload);
-  const projects = q("SELECT id,name,path FROM projects ORDER BY rowid").all();
+  const hasEdits = q("SELECT 1 FROM sqlite_master WHERE type='table' AND name='projectEdits'").get();
+  const projects = hasEdits
+    ? q("SELECT p.id,p.name,p.path,e.editedAt FROM projects p LEFT JOIN projectEdits e ON e.project=p.id ORDER BY p.rowid").all()
+    : q("SELECT id,name,path FROM projects ORDER BY rowid").all();
   if (action === "snapshot" && (p ??= projects[0]?.id) == null) return { projects, project: null, tasks: [], chat: [], codeAccess: false };
   const selected = projects.find((x) => x.id === p);
   need(selected, "项目不存在");
@@ -287,6 +291,12 @@ function execute(db, action, payload, dispatch) {
     refresh();
     tasks = collect(db, p, false, tickets);
     need(!dispatch.removed || !tasks.some(t => dispatch.removed.has(t.id) || dispatch.removed.has(t.parentId)), "移除失败，请刷新后重试");
+  }
+  if (projectEdits.has(action) && (action !== "submitRequirement" || dispatch.id)) {
+    if (!hasEdits) q("CREATE TABLE IF NOT EXISTS projectEdits (project TEXT PRIMARY KEY, editedAt INTEGER NOT NULL)").run();
+    const latest = q("SELECT MAX(editedAt) AS at FROM projectEdits").get().at;
+    selected.editedAt = Math.max(Date.now(), (latest ?? 0) + 1);
+    q("INSERT INTO projectEdits(project,editedAt) VALUES(?,?) ON CONFLICT(project) DO UPDATE SET editedAt=excluded.editedAt").run(p, selected.editedAt);
   }
   return { projects, project: { ...selected, agents, bridge, workflow: preferences(db, p), governance: snapshotGovernance(db, selected, !!link), automation: policyFor(db, p) },
     tasks, chat: chatFor(db, p), codeAccess: codeAccess(db, p) };

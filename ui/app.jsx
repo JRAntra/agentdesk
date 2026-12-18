@@ -14,10 +14,10 @@ import { FeatureDetail, Models, WorkflowSettings, TestBacklog, featureLabel } fr
 
 const desk = (...a) => window.desk(...a), web = () => !!window.agentDeskWeb;
 const pages = [["项目总览", LayoutDashboard], ["任务看板", SquareKanban], ["Agent 团队", Users], ["活动记录", Activity], ["项目日报", FileText],
-  ["项目设置", Settings2], ["接入指南", Plug], ["账号与自动化", SlidersHorizontal], ["项目资料", FolderOpen], ["TL 对话", MessagesSquare], ["执行治理", Gauge], ["模型管理", Settings2]];
+  ["项目设置", Settings2], ["接入指南", Plug], ["账号与自动化", SlidersHorizontal], ["项目资料", FolderOpen], ["PM 对话", MessagesSquare], ["执行治理", Gauge], ["模型管理", Settings2]];
 const notes = ["", "查看任务进度、分配负责人和记录决策。", "查看角色与职责，前往模型管理配置派工。", "按时间查看本地回报和手动更新。",
   "按本地日期汇总当日有更新的任务，每项取当天最后一条记录。", "管理项目名称和本机目录。", "直接提需求，或让外部 Agent 通过 MCP 接单和回报。",
-  "管理本机各平台账号和当前项目的自动化权限。", "查看 .agentdesk/ 中的资料、工单与角色。", "和 TL 交流进度和代码现状，随时提交需求。", "追踪执行阶段、质量证据、决策与模型用量。", "按工作类型统一配置。新工单和排队工单领取时生效，进行中的工单保留原模型。"];
+  "管理本机各平台账号和当前项目的自动化权限。", "查看 .agentdesk/ 中的资料、工单与角色。", "在 PM 对话中与 TL 交流进度和代码现状，随时提交需求。", "追踪执行阶段、质量证据、决策与模型用量。", "按工作类型统一配置。新工单和排队工单领取时生效，进行中的工单保留原模型。"];
 const states = { todo: "待处理", running: "进行中", review: "待验收", blocked: "受阻", failed: "失败", done: "已完成" };
 const order = ["blocked", "failed", "review", "done", "running", "todo"];
 // Removal hints and the confirmed request live in ./remove.mjs. The backend decides whether a task may be removed.
@@ -710,6 +710,18 @@ function BatchEdit({ rows, people, busy, close, submit }) {
 }
 
 // ---- The app shell.
+const corePages = [9, 1, 11], morePages = [0, 3, 4, 5, 6, 7, 8, 10];
+function NavGroup({ id, label, count, current, children }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!count) return null;
+  return <><button type="button" className={"nav nav-group" + (current && !expanded ? " contains-current" : "")}
+    aria-expanded={expanded} aria-controls={id}
+    aria-label={label + "（" + count + "）" + (!expanded && current ? "，当前位置：" + current : "")}
+    title={!expanded && current ? "当前位置：" + current : undefined}
+    onClick={() => setExpanded((v) => !v)}>
+    <ChevronRight aria-hidden="true" />{label}<small>{count}</small></button>
+    <div id={id} className="nav-children" hidden={!expanded}>{children}</div></>;
+}
 function App() {
   const [data, setData] = useState(null), [page, setPage] = useState(0), [modal, setModal] = useState(null), [q, setQ] = useState(""), [status, setStatus] = useState(""),
     [owner, setOwner] = useState(""), [date, setDate] = useState(today), [error, setError] = useState(""), [busy, setBusy] = useState(false), [toast, setToast] = useState(""),
@@ -720,6 +732,10 @@ function App() {
   // Stable references keep the memoized automation form from re-rendering on every poll.
   const [stableRun] = useState(() => (...a) => runRef.current(...a)), [openTeam] = useState(() => () => goRef.current(2));
   const { project: p, projects = [], tasks = [] } = data || {}, agents = p?.agents || [], tickets = tasks.filter((t) => t.shared);
+  const recent = projects.filter((pr) => Number.isSafeInteger(pr.editedAt) && pr.editedAt > 0)
+    .sort((a, b) => b.editedAt - a.editedAt).slice(0, 5);
+  const recentIds = new Set(recent.map((pr) => pr.id));
+  const others = projects.filter((pr) => !recentIds.has(pr.id));
   const { selectable, deletable } = boardPermissions(tasks);
   const agent = (id) => agents.find((a) => a.id === id) || { id, name: legacy.has(id) ? legacy.get(id) + "（历史 · " + id + "）" : id };
   useEffect(() => { if (page === 2 || page === 10 || page === 11) desk("listAccounts", {}).then(setProfiles, () => setProfiles([])); }, [page, p?.id]);
@@ -864,7 +880,10 @@ function App() {
       {!short && <small>{[e.kind !== "manual" && e.model && (e.kind === "dispatch_started" ? "请求模型 " : "") + e.model, usage(e)].filter(Boolean).join("  ·  ")}</small>}
       {!short && <EventEffort event={e} />}</div></Tag>;
   })}</div> : <Empty>暂无活动记录</Empty>;
-  const nav = (n) => { const [name, Icon] = pages[n]; return <button key={n} className={"nav " + (page === n ? "active" : "")} onClick={() => go(n)}><Icon />{n === 9 ? "PM 对话" : name}</button>; };
+  const nav = (n) => { const [name, Icon] = pages[n]; return <button key={n} className={"nav " + (page === n ? "active" : "")} aria-current={page === n ? "page" : undefined} onClick={() => go(n)}><Icon />{name}</button>; };
+  const projectNav = (pr) => <button key={pr.id} title={pr.path} aria-current={p?.id === pr.id ? "true" : undefined}
+    className={"nav project " + (p?.id === pr.id ? "selected" : "")} onClick={() => run("snapshot", { projectId: pr.id }, true)}>
+    <Folder /><span className="ellipsis" title={pr.name}>{pr.name}</span>{pr.id === p?.id && <Check />}</button>;
   const people = (all = false, id) => [...(all ? [<option key="all" value="">全部成员</option>] : []),
     ...[...new Set([...agents.map((a) => a.id), ...(id ? [id] : []), ...(all ? [...tasks, ...events].map((x) => x.agentId) : [])])].map((x) => <option key={x} value={x}>{agent(x).name}</option>)];
   function teamCard(a) {
@@ -1037,12 +1056,15 @@ function App() {
   return <>
     <aside><div className="brand"><span><Layers3 /></span>AgentDesk</div>
       <div className="sideTitle">项目<button className="icon" title="添加项目" aria-label="添加项目" onClick={() => open("project")}><Plus /></button></div>
-      <div className="projects">{projects.map((pr) => <button key={pr.id} title={pr.path} className={"nav project " + (p?.id === pr.id ? "selected" : "")} onClick={() => run("snapshot", { projectId: pr.id }, true)}>
-        <Folder /><span className="ellipsis">{pr.name}</span>{pr.id === p?.id && <Check />}</button>)}</div>
-      {p && <><div className="sideTitle">工作区</div>{[0, 9, 1, 2, 11, 10, 3, 4, 8].map(nav)}<div className="spacer" />{[7, 6, 5].map(nav)}</>}
+      <div className="projects">{recent.map(projectNav)}
+        <NavGroup id="other-projects" label="其他项目" count={others.length} current={others.find((pr) => pr.id === p?.id)?.name}>
+          {others.map(projectNav)}</NavGroup></div>
+      {p && <><div className="sideTitle">工作区</div>{corePages.map(nav)}
+        <NavGroup id="more-pages" label="更多" count={morePages.length} current={morePages.includes(page) ? pages[page][0] : undefined}>
+          {morePages.map(nav)}</NavGroup><div className="spacer" /></>}
       <div className="local"><Database />本机工作区<i /></div></aside>
     <section className="workspace">
-      <header><div className="crumb">{p && <><span className="ellipsis">{p.name}</span><ChevronRight />{pages[page][0]}</>}</div>
+      <header><div className="crumb">{p && <><span className="ellipsis" title={p.name}>{p.name}</span><ChevronRight />{pages[page][0]}</>}</div>
         {p && <><button className="search" onClick={() => { go(1); setTimeout(() => search.current.focus(), 0); }}><Search />搜索任务<kbd>⌘ K</kbd></button>
           <button className="icon" title={"刷新 · " + synced} onClick={() => run("snapshot", {}, true)}><RefreshCw /></button>
           <button className="btn" title="手动记录，不会自动派工" onClick={() => open(agents.length ? "new" : "agent")}><Plus />{agents.length ? "新建任务" : "添加成员"}</button>
@@ -1054,6 +1076,7 @@ function App() {
           <div className="heading"><div><h1>{page === 0 ? p.name : pages[page][0]}</h1>
             <p>{page === 0 ? new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" }) + "　·　" + agents.length + " 位成员　·　" + tasks.length + " 项任务" : notes[page]}</p></div>
             {page === 0 && <div className="sync"><i className={synced ? "" : "off"} />{synced ? "本地刷新  " + synced : "等待同步"}</div>}
+            {page === 11 && <button className="btn" onClick={openTeam}><Users />Agent 团队</button>}
             {page === 2 && <button className="btn" onClick={() => open("agent")}><Plus />添加成员</button>}
             {page === 4 && <button className="btn" onClick={() => copy(report())}><Copy />复制日报</button>}</div>
           {(page === 0 || page === 8) && p.bridge?.warning && <div role="alert"><TriangleAlert />{p.bridge.warning}</div>}

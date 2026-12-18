@@ -28,7 +28,15 @@ aside{position:fixed;inset:0 auto 0 0;width:var(--side);display:flex;flex-direct
 .nav.active{background:#e1e6ff;color:#3f4fcf;font-weight:600}
 .nav.active svg{stroke-width:2.1}
 .nav.project{border:1px solid transparent}
-.projects{max-height:23vh;overflow:auto;flex-shrink:0}
+.projects{max-height:max(290px,38vh);overflow:auto;flex-shrink:0}
+.nav-group small{margin-left:auto}
+.nav-group[aria-expanded=true] svg{transform:rotate(90deg)}
+.nav-group.contains-current{color:var(--accent);font-weight:600;background:#e1e6ff}
+.nav-group.contains-current small{color:inherit}
+.nav-children{flex-shrink:0;padding-left:8px}
+.nav-children[hidden]{display:none}
+.projects .project .ellipsis{flex:1;text-align:left}
+.projects button:focus-visible{outline-offset:-2px}
 .project.selected{background:white;color:#283457;border-color:#e1e6f1;box-shadow:0 1px 3px #3e4e7110;font-weight:600}
 .project.selected svg{color:var(--accent)}
 .project.selected svg:last-child{margin-left:auto;width:15px}
