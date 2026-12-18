@@ -1,7 +1,7 @@
 import { projectId as identify, valid, clip } from "./util.mjs";
 import { getFlow } from "./flow.mjs";
 import { answerLimit, delegate, fail, problem, routesFor } from "./llm.mjs";
-import { executeJob } from "./executor.mjs";
+import { runFeature } from "./oneway.mjs";
 import * as queue from "./queue.mjs";
 
 function parsePlan(answer, roles) {
@@ -27,6 +27,7 @@ const SUMMARY = "AGENTDESK_SUMMARY As TL, report to the client in plain Chinese 
 const done = (c) => c.status === "review" || c.status === "done";
 
 async function run(job, signal, flow, deps) {
+  if (job.v7) return runFeature(job, signal, flow, deps);
   const routes = job.revision && routesFor(job.path);
   async function ask(id, role, title, task, data, { light, brief } = {}) {
     const state = flow.check();
@@ -49,6 +50,7 @@ async function run(job, signal, flow, deps) {
     return output.answer.trim();
   }
   if (job.revision) {
+    const { executeJob } = await import("./executor.mjs");
     const result = await executeJob({
       job, policy: queue.permission(job), ask, signal, progress: (text) => queue.progress(job, text),
       guard: (start = false) => (flow.check(), queue.permission(job, start)),

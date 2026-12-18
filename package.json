@@ -13,7 +13,11 @@
     "start": "node src/server.mjs",
     "pretest": "npm run build",
     "test": "node --test test/*.test.mjs",
+    "test:workflow": "node --test docs/check-workflow.mjs && npm run build && node --test test/workflow*.test.mjs",
+    "test:docker": "npm run build && node test/workflow-docker.mjs",
+    "test:mac": "node test/workflow-mac.mjs",
     "mac": "npm run build && bash mac/build.sh",
+    "mac:preview": "npm run build && AGENT_DESK_PREVIEW=1 bash mac/build.sh",
     "bridge": "node src/bridge.mjs",
     "mcp": "node src/mcp.mjs",
     "login": "node src/accounts.mjs"

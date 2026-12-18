@@ -21,7 +21,7 @@ test("text and L3 requirements run end to end within a small token budget", { ti
   await run(p.id, text);
   await apply("saveAutomation", { projectId: p.id, confirmed: true, automation: { level: 3, paused: false, paths: ["src"], files: ["src/app.js"], test: "test" } });
   const code = randomUUID();
-  await apply("submitRequirement", { projectId: p.id, id: code, title: "调整对话条数", description: "keep 改为 301，shown 改为 81。", size: "feature", implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId: p.id, id: code, title: "调整对话条数", description: "keep 改为 301，shown 改为 81。", size: "feature", implement: true }, { kick() {} });
   await run(p.id, code);
   const { tasks } = await apply("snapshot", { projectId: p.id });
   for (const id of [text, code]) assert.equal(tasks.find((t) => t.id === id).status, "review", tasks.find((t) => t.id === id).result);
@@ -41,7 +41,7 @@ test("bare material request reaches the developer", { timeout: 120000 }, async (
   await apply("saveAutomation", { projectId: p.id, confirmed: true, automation: { level: 3, paused: false, paths: ["src"], files: ["src/missing.js"], test: "test" } });
   const id = randomUUID();
   writeFileSync(log + ".material-mode", "");
-  await apply("submitRequirement", { projectId: p.id, id, title: "调整对话条数", description: "shown 改为 81。", size: "feature", implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId: p.id, id, title: "调整对话条数", description: "shown 改为 81。", size: "feature", implement: true }, { kick() {} });
   await run(p.id, id);
   unlinkSync(log + ".material-mode");
   const { tasks } = await apply("snapshot", { projectId: p.id });
@@ -63,7 +63,7 @@ test("missing dependency image stops before model dispatch", { timeout: 120000 }
     const { project: p } = await apply("addProject", { path: dir, name: "Image preflight" });
     await apply("saveAutomation", { projectId: p.id, confirmed: true, automation: { level: 3, paused: false, paths: ["src"], files: ["src/app.js"], test: "test" } });
     const id = randomUUID();
-    await apply("submitRequirement", { projectId: p.id, id, text: "调整对话条数", title: "调整对话条数", description: "shown 改为 81。", size: "feature", implement: true }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId: p.id, id, text: "调整对话条数", title: "调整对话条数", description: "shown 改为 81。", size: "feature", implement: true }, { kick() {} });
     await run(p.id, id);
     const { tasks } = await apply("snapshot", { projectId: p.id });
     const task = tasks.find(t => t.id === id);
@@ -90,7 +90,7 @@ test("stale image selection follows the committed lock and rejects missing or mi
   for (const label of ["", "aaaaaaaaaaaa", hash]) {
     writeFileSync(log + ".label", label);
     const id = randomUUID(), before = calls().length;
-    await apply("submitRequirement", { projectId: p.id, id, title: "调整常量", implement: true }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId: p.id, id, title: "调整常量", implement: true }, { kick() {} });
     await run(p.id, id);
     const { tasks } = await apply("snapshot", { projectId: p.id });
     const task = tasks.find(t => t.id === id);
@@ -105,7 +105,7 @@ test("stale image selection follows the committed lock and rejects missing or mi
   const id = randomUUID(), before = calls().length;
   writeFileSync(log + ".missing-dep", "");
   try {
-    await apply("submitRequirement", { projectId: p.id, id, title: "缺少测试依赖", implement: true }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId: p.id, id, title: "缺少测试依赖", implement: true }, { kick() {} });
     await run(p.id, id);
   } finally { unlinkSync(log + ".missing-dep"); }
   const snapshot = await apply("snapshot", { projectId: p.id });
@@ -124,7 +124,7 @@ test("tester sees only configured frozen baseline tests", { timeout: 120000 }, a
   const { project: p } = await apply("addProject", { path: dir, name: "Tester source" });
   await apply("saveAutomation", { projectId: p.id, confirmed: true, automation: { level: 3, paused: false, paths: ["src"], files: ["src/app.js", "src/app.test.js"], test: "test" } });
   const id = randomUUID();
-  await apply("submitRequirement", { projectId: p.id, id, title: "调整对话条数", description: "shown 改为 81", size: "feature", implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId: p.id, id, title: "调整对话条数", description: "shown 改为 81", size: "feature", implement: true }, { kick() {} });
   await run(p.id, id);
   const tester = calls().slice(before).find(c => c.kind === "tester");
   assert.ok(tester, "tester was called");
@@ -161,7 +161,7 @@ test("TL alone can answer text requests, one member needs no summary, code still
   await apply("saveGovernance", { projectId, config: { economy: 0 } });
   await submit(["plan", "member", "summary"], /已完成方案/, false);
   await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 2, paused: false, paths: ["src"], files: ["src/app.js"] } });
-  await assert.rejects(apply("submitRequirement", { projectId, id: randomUUID(), title: "修改代码", implement: true }, { kick() {} }), /独立审查/);
+  await assert.rejects(apply("submitRequirement", { workflowVersion: 3, projectId, id: randomUUID(), title: "修改代码", implement: true }, { kick() {} }), /独立审查/);
 });
 
 test("the initial description can request a whole span and a later subset does not trigger a paid lookup", async () => {
@@ -170,7 +170,7 @@ test("the initial description can request a whole span and a later subset does n
   const before = calls().length, id = randomUUID();
   writeFileSync(log + ".repeat", "");
   try {
-    await apply("submitRequirement", { projectId, id, title: "核对常量", description: "src/app.js:1-124", implement: true, size: "ui" }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId, id, title: "核对常量", description: "src/app.js:1-124", implement: true, size: "ui" }, { kick() {} });
     await run(projectId, id);
   } finally {
     unlinkSync(log + ".repeat");
@@ -189,7 +189,7 @@ test("skip a paid lookup when it would consume the final review slot", async () 
   const before = calls().length, id = randomUUID();
   writeFileSync(log + ".repeat", "");
   try {
-    await apply("submitRequirement", { projectId, id, title: "查阅常量", implement: true, size: "ui" }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId, id, title: "查阅常量", implement: true, size: "ui" }, { kick() {} });
     await run(projectId, id);
   } finally {
     unlinkSync(log + ".repeat");
@@ -212,7 +212,7 @@ test("three distinct lookups retain the read-only test harness and reach all gat
   const id = randomUUID(), before = calls().length;
   writeFileSync(log + ".distinct", "");
   try {
-    await apply("submitRequirement", { projectId: p.id, id, title: "调整常量", implement: true }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId: p.id, id, title: "调整常量", implement: true }, { kick() {} });
     await run(p.id, id);
   } finally { unlinkSync(log + ".distinct"); }
   const made = calls().slice(before);
@@ -228,7 +228,7 @@ test("repeated lookups with identical source stop before another paid call or re
   const before = calls().length, id = randomUUID();
   writeFileSync(log + ".repeat", "");
   try {
-    await apply("submitRequirement", { projectId, id, title: "重复查阅", implement: true, size: "ui" }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId, id, title: "重复查阅", implement: true, size: "ui" }, { kick() {} });
     await run(projectId, id);
   } finally {
     unlinkSync(log + ".repeat");
@@ -248,7 +248,7 @@ test("L2 does not spend another review on an unchanged repair or claim tests ran
   const before = calls().length, id = randomUUID();
   writeFileSync(log + ".no-change", "");
   try {
-    await apply("submitRequirement", { projectId, id, title: "keep 为 302", implement: true, size: "bug" }, { kick() {} });
+    await apply("submitRequirement", { workflowVersion: 3, projectId, id, title: "keep 为 302", implement: true, size: "bug" }, { kick() {} });
     await run(projectId, id);
   } finally {
     unlinkSync(log + ".no-change");
@@ -266,7 +266,7 @@ test("worker resumes only the missing verdict and recovers verified child delive
   const id = randomUUID(), before = calls().length, marker = log + ".interrupt-validation";
   await apply("saveAutomation", { projectId, confirmed: true, automation: {
     level: 3, paused: false, paths: ["src"], files: ["src/app.js"], test: "test" } });
-  await apply("submitRequirement", { projectId, id, title: "调整 shown 上限", implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId, id, title: "调整 shown 上限", implement: true }, { kick() {} });
   writeFileSync(marker, "");
   try { await run(projectId, id); } finally { unlinkSync(marker); }
   const first = (await apply("snapshot", { projectId })).tasks.find(t => t.id === id);

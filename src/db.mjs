@@ -16,6 +16,7 @@ TABLE requirements(project TEXT,id TEXT,parent TEXT,agentId TEXT,title TEXT,desc
 INDEX requirements_parent ON requirements(project,parent);
 INDEX requirements_state ON requirements(state,deadline);
 TABLE automation(project TEXT PRIMARY KEY,policy TEXT);
+TABLE workflowSettings(project TEXT PRIMARY KEY,json TEXT NOT NULL);
 TABLE permits(project TEXT,id TEXT,revision TEXT,accounts TEXT,started INTEGER DEFAULT 0,PRIMARY KEY(project,id));
 TABLE chats(project TEXT,id TEXT,role TEXT,kind TEXT,text TEXT DEFAULT '',ref TEXT,proposal TEXT,state TEXT,at TEXT,PRIMARY KEY(project,id));
 INDEX chats_by_project ON chats(project,at);

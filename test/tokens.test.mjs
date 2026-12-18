@@ -23,7 +23,7 @@ const limit = edit("ui/app.jsx", 'body.length > 2000) return setProblem("单条�
 async function replay(dir, projectId, economy) {
   await apply("saveGovernance", { projectId, config: { economy } });
   const id = randomUUID(), title = "将 TL 对话的单条消息上限从 2000 改为 2100";
-  await apply("submitRequirement", { projectId, id, title, size: "feature", implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId, id, title, size: "feature", implement: true }, { kick() {} });
   const job = claim(projectId, id);
   const replies = [
     ["tl", { brief: title, acceptance: ["前端和服务端限制一致，提需求仍为 4000"], architecture: false,
@@ -89,7 +89,7 @@ async function verificationFixture(name, options = {}) {
   await apply("saveAutomation", { projectId, confirmed: true,
     automation: { level: 3, paused: false, paths: ["src"], files: ["src/app.js"], test: "test" } });
   await apply("saveGovernance", { projectId, config: { maxReviews: options.maxReviews ?? 2 } });
-  await apply("submitRequirement", { projectId, id, title, implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId, id, title, implement: true }, { kick() {} });
   const calls = [], checks = [], stages = [];
   const snapshot = () => apply("snapshot", { projectId });
   const state = async () => (await snapshot()).project.governance.flows.find(f => f.id === id);

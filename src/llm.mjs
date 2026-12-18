@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ID, eventTitle, isEffort, projectId, sensitive, clip } from "./util.mjs";
+import { ID, eventTitle, isEffort, projectId, sensitive, clip, estimateTokens } from "./util.mjs";
 import { approvedRoute, catalog, providerName, roleBrief } from "./catalog.mjs";
 import { assertAccount, cliEnvironment } from "./accounts.mjs";
 import { readOnly, reportEvent } from "./db.mjs";
@@ -149,7 +149,14 @@ export async function delegate(projectPath, { role, task, title, context = "", e
   try {
     const routes = routesFor(projectPath);
     if (Object.hasOwn(routes, role) && !routes[role].error) route = routes[role];
-  } catch {}
+    // Only an internal, leased workflow can use an already claimed route. Model
+    // choices for later tickets may change without retargeting a running one.
+    if (automation?.job?.v7 && automation.pinned && route) {
+      const pinned = automation.pinned;
+      if (pinned.account) assertAccount(pinned.account, pinned.provider);
+      route = pinned;
+    }
+  } catch { route = undefined; }
   if (!route) return { error: "route_unavailable" };
   const { provider, model, account } = route, cli = clis[provider];
   if (expectedProvider !== provider) return { error: "provider_changed" };
@@ -157,6 +164,8 @@ export async function delegate(projectPath, { role, task, title, context = "", e
   if (expectedAccount !== undefined && expectedAccount !== (account ?? "default")) return { error: "account_changed" };
   const timeout = Number.isInteger(limit) ? Math.min(Math.max(limit, 60000), 900000) : 150000;
   const brief = typeof persona === "string" && persona ? persona.slice(0, 300) : roleBrief(role);
+  if(automation?.bounded && estimateTokens(system+prompt(role,brief,materials,task))>4000)
+    return {error:"budget",reason:"核查材料超过 4,000 Token 估算上限，停止派工"};
   const meta = { id: automation?.id ?? randomUUID(), role, provider, ...(account && { account }), requestedModel: model, requestedEffort: route.effort };
   if (sensitive.test(task + "\n" + materials)) return { ...meta, error: "redaction_required" };
   let displayTitle = "AgentDesk · " + role;
@@ -215,8 +224,16 @@ export async function delegate(projectPath, { role, task, title, context = "", e
       } catch {}
       if (!parsed) return fail("invalid_response");
       const { json, answer } = parsed;
-      actual = reportedTokens(json.usage ?? json.stats);
+      const usage = json.usage ?? json.stats;
+      actual = reportedTokens(usage);
+      if (automation?.job?.v7) {
+        const number = v => Number.isSafeInteger(v) && v >= 0 ? v : null;
+        meta.usage = { input: number(usage?.input_tokens ?? usage?.inputTokens), output: number(usage?.output_tokens ?? usage?.outputTokens),
+          cached: number(usage?.cached_input_tokens ?? usage?.cache_read_input_tokens), total: actual ?? null };
+      }
       if (json.is_error || json.error || typeof answer !== "string" || !answer.trim()) return fail("provider_error");
+      if(automation?.bounded && (estimateTokens(answer)>500 || meta.usage?.output>500 || meta.usage?.input>4000))
+        return fail("response_limit");
       if (sensitive.test(answer)) return fail("redact_output");
       const models = parsed.models.filter((m) => typeof m === "string" && /^(claude|gemini|gpt)-[a-z0-9_.:-]{1,95}$/i.test(m) && !sensitive.test(m));
       if ((provider === "claude" || models.length) && (models.length !== 1 || models[0] !== used.model)) return fail("model_mismatch");

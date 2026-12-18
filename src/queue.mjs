@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { ID, UUID, check, clean, detach, eventTitle, optionalEffort, projectId as identify, safePath, sensitive, within } from "./util.mjs";
+import { ID, UUID, check, clean, detach, digest, eventTitle, optionalEffort, projectId as identify, safePath, sensitive, within } from "./util.mjs";
 import { tx } from "./db.mjs";
 import { boundProject, publish, stageRemoval } from "./bridge.mjs";
-import { activate, checkpoint, planFeature, readFlow, resumeTask, syncFlow } from "./flow.mjs";
+import { activate, checkpoint, decidePlan, planFeature, readFlow, resumeTask, syncFlow } from "./flow.mjs";
 import { routesFor } from "./llm.mjs";
+import { installedManifest, sourceManifest } from "./build-source.mjs";
 
 const must = (ok, message) => { if (!ok) throw new Error(message); };
 const policyDefaults = { level: 0, paused: false, paths: [], files: [], test: "", base: "main", repo: "", workflow: "", verifyUrl: "",
@@ -55,8 +56,11 @@ function authorize(db, project, id, implement, routes, retry) {
   }
   if (implement) {
     check(policy.level > 0 && !policy.paused && policy.revision, "项目自动化未启用");
-    if (policy.level >= 2) check(routes.fullstack?.provider && routes.review?.provider, "请先配置全栈与独立审查成员");
-    if (policy.level >= 3) check(routes.tester?.provider, "请先配置独立测试成员");
+    const flow = readFlow(db, project, id);
+    const developer = flow?.v7 && flow.size === "refactor" ? "refactor" : "fullstack";
+    if (policy.level >= 2) check(routes[developer]?.provider && routes.review?.provider, "请先配置开发与独立审查成员");
+    if (policy.level >= 3 || flow?.v7) check(routes.tester?.provider, "请先配置独立测试成员");
+    if (flow?.v7?.design) check(routes.ux?.provider, "请先配置专项设计成员");
   }
   const accounts = Object.entries(routes).filter(([, r]) => r.provider && !r.error).map(([role, r]) => [role, r.account ?? "default"]);
   db.prepare("INSERT OR REPLACE INTO permits(project,id,revision,accounts) VALUES(?,?,?,?)")
@@ -99,8 +103,9 @@ export function enqueue(db, project, tasks, payload, retry) {
   must(identify(project.path) === p, "项目路径已改变");
   const routes = routesFor(project.path), usable = Object.entries(routes).filter(([, r]) => !r.error);
   must(routes.tl?.provider, "请先配置技术负责人的派工模型");
-  if (retry) resumeTask(db, project, id, payload.review, message);
-  else planFeature(db, project, id, title, payload.size, payload.implement === true ? policyFor(db, p).level : 0);
+  if (retry) resumeTask(db, project, id, payload.review, message, payload.lookupGrant, payload.shareClosing);
+  else planFeature(db, project, id, title, payload.size, payload.implement === true ? policyFor(db, p).level : 0,
+    payload.workflowVersion === 3 ? 3 : 7, payload.design);
   authorize(db, p, id, payload.implement === true && !retry, routes, retry);
   if (retry) {
     // Human evidence is versioned separately, never promoted to a new requirement.
@@ -110,6 +115,39 @@ export function enqueue(db, project, tasks, payload, retry) {
   } else record(db, insert(db, p, id, null, "tl", title, description, "queued"), "已提交，等待技术负责人接单");
   const providers = Object.fromEntries(usable.map(([role, r]) => [role, r.provider]));
   update(db, p, id, "providers=?", JSON.stringify(providers));
+  return id;
+}
+export const recoveryKey = (current, build, extra) => digest(JSON.stringify([build ?? current, extra]));
+export function workflowDecision(db, p, payload) {
+  const { taskId: id, decision, expectedAt, candidateId, planRevision } = payload;
+  const row = get(db, p, id), f = readFlow(db, p, id), v = f?.v7, policy = policyFor(db, p);
+  const resume = decision === "resume";
+  must(v && !row?.parent && row?.updated === expectedAt && !row.token && (resume || decision==="audit" ? ["failed", "blocked"] : ["blocked", "review"]).includes(row.state) &&
+    v.planRevision === planRevision && v.candidate?.id === candidateId, "方案或版本已更新，请重新打开");
+  must(!policy.paused && policy.revision === v.revision && policy.level === f.level, "自动化授权已失效");
+  const message = clean(payload.message ?? "", 1800);
+  if(decision==="audit") must(!message && !payload.installedBuild && payload.tree===f.codeVersion && payload.contract===v.tickets.at(-1)?.contract,
+    "核查只允许在原候选和冻结用例上执行");
+  let recovery;
+  if (resume) {
+    const project = boundProject(db, p), path = project?.path;
+    must(path && identify(path) === p, "项目路径已改变");
+    const build = payload.installedBuild;
+    if (build !== undefined) {
+      must(typeof build === "string" && build === installedManifest(path)?.hash && sourceManifest(path).hash === build,
+        "当前源码和已安装版本不一致，请先构建并部署");
+    }
+    const extra = [...new Set(message.split(/\s+/).filter(Boolean))].sort();
+    must((build || extra.length) && extra.length <= 8 && extra.every(s => {
+      const [, file, a, b] = /^([^:]+):(\d{1,6})-(\d{1,6})$/.exec(s) ?? [];
+      return file && within(file, policy.paths) && +a > 0 && +b >= +a && +b - +a < 300;
+    }), "请提供授权文件和行号，例如 src/app.js:10-40");
+    recovery = { extra, build, key: recoveryKey(v.localBuild,build,extra) };
+  }
+  decidePlan(db, p, f, decision, message, recovery);
+  update(db, p, id, "state='queued',result=''");
+  record(db, { ...row, state: "queued" }, { confirm: "已确认方案", refine: "已补充需求", reject: "用户拒收，重新分流",
+    audit:"核查原候选的测试有效性，保留封存结果和预算", prepare: "已提交环境恢复证据", resume: recovery?.build ? "使用已安装版本恢复，仅本机交付" : "已补充源码范围，沿用原有额度" }[decision]);
   return id;
 }
 const worker = fileURLToPath(new URL("./worker.mjs", import.meta.url));
@@ -135,7 +173,7 @@ export function attachRequirements(db, p, tasks) {
       const f = readFlow(db, p, row.id);
       task.isRequirement = true;
       if (f) task.status = f.phase === "COMPLETED" ? "done" : row.state;
-      if (f?.phase === "CANCELLED" || (row.started && (!f?.workspace || f.shipping || f.sha))) task.executed = true;
+      if (f?.v7 || f?.phase === "CANCELLED" || (row.started && (!f?.workspace || f.shipping || f.sha))) task.executed = true;
       task.children = [];
     }
     if (live) task.status = "running";
@@ -153,7 +191,9 @@ export function claim(p, id) {
     }
     record(db, row, "技术负责人已接单");
     const { path } = db.prepare("SELECT path FROM projects WHERE id=?").get(p);
+    const v7 = !!readFlow(db, p, id)?.v7;
     return {
+      v7,
       governance: activate(db, p, id, path, row.title, revision ? policy.level : 0), projectId: p, id, token, path,
       title: row.title, description: row.description, previousResult: row.result, providers: JSON.parse(row.providers),
       accounts: JSON.parse(permit?.accounts ?? "{}"), revision, messages: JSON.parse(row.messages),
@@ -190,9 +230,10 @@ export function recordStage(job, stage) {
   tx((db) => {
     const root = owned(db, job), { id, agentId, status, provider, kind, model, tokens, durationMs } = stage;
     const row = id === root.id ? root : get(db, root.project, id);
-    must(row && (row === root || row.parent === root.id) && row.state === "running" && row.agentId === agentId && status === "running" &&
+    const featureStage = job.v7 && row === root && ID.test(agentId) && !sensitive.test(agentId);
+    must(row && (row === root || row.parent === root.id) && row.state === "running" && (row.agentId === agentId || featureStage) && status === "running" &&
       ["OpenAI", "Anthropic", "Google"].includes(provider) && meta(model) && meta(kind) && count(tokens) && count(durationMs), "无效派工事件");
-    record(db, row, clean(stage.message, 360), undefined, { provider, kind, model, tokens, durationMs,
+    record(db, row, clean(stage.message, 360), undefined, { provider, kind, model, tokens, durationMs, ...(featureStage && { workRole: agentId }),
       requestedEffort: optionalEffort(stage.requestedEffort), effort: optionalEffort(stage.effort) });
   });
 }

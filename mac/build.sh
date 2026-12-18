@@ -4,6 +4,12 @@ set -euo pipefail
 mac_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 desk_dir="$(cd "$mac_dir/.." && pwd -P)"
 dist="$desk_dir/dist"
+name=AgentDesk
+identifier=com.jrantra.agentdesk
+if [[ "${AGENT_DESK_PREVIEW:-}" == 1 ]]; then
+    name=AgentDesk-v7
+    identifier=com.jrantra.agentdesk.workflowv7
+fi
 node_path="$(node -p 'process.execPath')"
 node_deps="$(otool -L "$node_path" | tail -n +2)"
 
@@ -33,12 +39,13 @@ mkdir -p "$contents/MacOS" "$contents/Resources/Web" "$contents/Helpers"
 cp "$node_path" "$contents/Helpers/node"
 cp "$dist/index.html" "$dist/app.js" "$dist/app.css" "$contents/Resources/Web/"
 cp "${modules[@]}" "$contents/Resources/"
+cp "$dist/build-sources.json" "$contents/Resources/"
 "$contents/Helpers/node" "$contents/Resources/mcp.mjs" --project "$desk_dir" < /dev/null
 plist="$contents/Info.plist"
 plutil -create xml1 "$plist"
-plutil -insert CFBundleName -string AgentDesk "$plist"
-plutil -insert CFBundleDisplayName -string AgentDesk "$plist"
-plutil -insert CFBundleIdentifier -string com.jrantra.agentdesk "$plist"
+plutil -insert CFBundleName -string "$name" "$plist"
+plutil -insert CFBundleDisplayName -string "$name" "$plist"
+plutil -insert CFBundleIdentifier -string "$identifier" "$plist"
 plutil -insert CFBundleExecutable -string AgentDesk "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
 plutil -insert CFBundleVersion -string 11 "$plist"
@@ -78,16 +85,16 @@ if [[ -z "$identity" ]]; then
     printf 'Warning: no code-signing identity found; signing ad hoc. macOS will ask for folder access again after each build.\n' >&2
     printf '         Run "bash mac/identity.sh" once to create a local identity.\n' >&2
 fi
-codesign --force --sign "$identity" --identifier com.jrantra.agentdesk.node "$contents/Helpers/node"
-codesign --force --sign "$identity" --identifier com.jrantra.agentdesk "$app"
+codesign --force --sign "$identity" --identifier "$identifier.node" "$contents/Helpers/node"
+codesign --force --sign "$identity" --identifier "$identifier" "$app"
 codesign --verify --deep --strict "$app"
-if [[ -e "$dist/AgentDesk.app" ]]; then
-    mv "$dist/AgentDesk.app" "$staging/previous.app"
+if [[ -e "$dist/$name.app" ]]; then
+    mv "$dist/$name.app" "$staging/previous.app"
 fi
-if ! mv "$app" "$dist/AgentDesk.app"; then
+if ! mv "$app" "$dist/$name.app"; then
     if [[ -e "$staging/previous.app" ]]; then
-        mv "$staging/previous.app" "$dist/AgentDesk.app"
+        mv "$staging/previous.app" "$dist/$name.app"
     fi
     exit 1
 fi
-printf '%s\n' "$dist/AgentDesk.app"
+printf '%s\n' "$dist/$name.app"

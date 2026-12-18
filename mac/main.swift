@@ -1,6 +1,12 @@
 import AppKit
 import WebKit
 
+private let probe = ProcessInfo.processInfo.environment["AGENT_DESK_PROBE"] == "1"
+private let preview = Bundle.main.bundleIdentifier == "com.jrantra.agentdesk.workflowv7"
+private let dataHome = ProcessInfo.processInfo.environment["AGENT_DESK_HOME"] ??
+    FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/" + (preview ? "AgentDesk-v7" : "AgentDesk")).path
+
 // Runs Resources/desktop.mjs with the bundled node and relays JSON lines between it and the page.
 final class StoreProcess {
     typealias Reply = (Any?, String?) -> Void
@@ -8,6 +14,9 @@ final class StoreProcess {
     private var pending: [Int: Reply] = [:], nextID = 0, buffer = Data(), unavailable: String?
 
     init(resources: URL, helpers: URL) {
+        var env = ProcessInfo.processInfo.environment
+        env["AGENT_DESK_HOME"] = dataHome
+        process.environment = env
         process.executableURL = helpers.appendingPathComponent("node")
         process.arguments = [resources.appendingPathComponent("desktop.mjs").path]
         process.standardInput = input
@@ -87,7 +96,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         configuration.websiteDataStore = .nonPersistent()
         let controller = configuration.userContentController
         controller.addScriptMessageHandler(self, contentWorld: .page, name: "desk")
+        let location = ["contents": Bundle.main.bundleURL.appendingPathComponent("Contents").path, "dataHome": dataHome]
+        guard let data = try? JSONSerialization.data(withJSONObject: location),
+              let json = String(data: data, encoding: .utf8) else { return startupFailed("应用目录无效") }
         controller.addUserScript(WKUserScript(source: """
+            Object.defineProperty(window, "deskLocation", { value: Object.freeze(\(json)) });
             Object.defineProperty(window, "desk", { value: (action, payload = {}) =>
               window.webkit.messageHandlers.desk.postMessage({action, payload}), writable: false, configurable: false });
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -110,6 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     private func startupFailed(_ message: String) {
+        if probe {
+            FileHandle.standardError.write(Data(message.utf8))
+            NSApplication.shared.terminate(nil)
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "AgentDesk 无法启动"
         alert.informativeText = message
@@ -136,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.loadFileURL(indexURL, allowingReadAccessTo: indexURL.deletingLastPathComponent())
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1390, height: 900),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "AgentDesk"
+        window.title = preview ? "AgentDesk v7" : "AgentDesk"
         window.toolbar = NSToolbar(identifier: "AgentDesk")
         window.toolbarStyle = .unified
         window.contentView = webView
@@ -149,8 +167,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             window.setFrame(fitted, display: false)
         }
         window.center()
+        if probe {
+            window.alphaValue = 0
+            window.orderBack(nil)
+            probeWindow(webView, attempts: 60)
+            return
+        }
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    private func probeWindow(_ webView: WKWebView, attempts: Int) {
+        guard attempts > 0 else { return startupFailed("样例项目界面未就绪") }
+        webView.evaluateJavaScript("""
+            (() => {
+                if (document.querySelector('.model-list button.model-row')) return true;
+                if (document.querySelector('.project.selected')?.textContent.includes('Sample'))
+                    Array.from(document.querySelectorAll('button.nav')).find(b => b.textContent.includes('模型管理'))?.click();
+                return false;
+            })()
+            """) { [weak self] value, _ in
+            if value as? Bool == true {
+                print("AGENTDESK_READY")
+                NSApplication.shared.terminate(nil)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    self?.probeWindow(webView, attempts: attempts - 1)
+                }
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -200,6 +245,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
 let delegate = AppDelegate()
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(probe ? .accessory : .regular)
 app.delegate = delegate
 app.run()

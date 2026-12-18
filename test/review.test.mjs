@@ -30,7 +30,7 @@ async function fixture(name, config = {}, size = "feature") {
     level: 3, paused: false, paths: ["src"], files: ["src/app.js"], test: "test" } });
   await apply("saveGovernance", { projectId, config });
   const id = randomUUID(), title = "项目选择与重启恢复";
-  await apply("submitRequirement", { projectId, title, id, implement: true, size }, noDispatch);
+  await apply("submitRequirement", { workflowVersion: 3, projectId, title, id, implement: true, size }, noDispatch);
   const read = () => readFlow(db, projectId, id);
   const calls = [], checks = [];
   async function run(answer, outcome) {

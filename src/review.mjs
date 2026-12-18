@@ -14,15 +14,19 @@ export function reviewInfo(f) {
   const failed = f.gates?.findLast(g => g.pass === false && g.codeVersion === f.codeVersion);
   const bug = f.bugs?.find(b => b.id === f.activeBug && b.status === "OPEN");
   if (!f.intervention && !/人工复核|仲裁暂停|仲裁后修复|修复上限|独立审查上限/.test(f.reason || "")) return;
-  const gate = failed?.name ?? bug?.testId, name = gateNames[gate] || gate || "执行流程";
-  const decision = f.decisions?.findLast(d => d.bugId === bug?.id);
-  const current = decision && decision.codeVersion === (bug?.codeVersion ?? f.codeVersion);
-  const evidence = failed?.evidence || bug?.evidence || f.reason;
+  const gate = failed?.name ?? bug?.testId, name = f.intervention?.lookup ? "开发材料交付" : gateNames[gate] || gate || "执行流程";
+  const decision = f.decisions?.findLast(d => d.bugId === (f.intervention?.lookup ? "LOOKUP" : bug?.id));
+  const current = decision && decision.codeVersion === (bug?.codeVersion ?? f.codeVersion ?? f.base);
+  const evidence = f.intervention?.evidence || failed?.evidence || bug?.evidence || f.reason;
   const items = f.intervention?.items?.length ? f.intervention.items :
     [...String(evidence).matchAll(/(?:补验|缺口|补测|阻断项|需确认|复现步骤)[：:]\s*([^\n]+)/g)].map(m => m[1]);
   const reason = f.intervention?.reason || (current && decision.reason) ||
     (/仲裁后修复/.test(f.reason) ? "旧规则限制了同一问题的再次仲裁，本轮没有获得新的仲裁结论。" : f.reason);
-  const canVerify = !!(f.codeVersion && f.diffHash && f.gates?.[0]?.pass && f.gates[0].name === "implementation" &&
+  const canVerify = !!(!f.intervention?.lookup && f.codeVersion && f.diffHash && f.gates?.[0]?.pass && f.gates[0].name === "implementation" &&
     f.gates[0].codeVersion === f.codeVersion && f.gates[0].evidence === f.diffHash && gate !== "implementation");
-  return { name, reason, evidence, items: items.length ? items : [evidence || reason], decision, current, canVerify };
+  const allowed = [...(f.requirements?.at(-1)?.paths ?? []), ...(f.lookupGrant?.readOnly ?? [])];
+  const missingTests = [...new Set([...String(failed?.evidence ?? "").matchAll(/\/work\/repo\/([\w@./-]+):\d+:\d+\b/g)]
+    .map(m => m[1]).filter(p => /(^|[./_-])(?:tests?|spec|__tests__|e2e)([./_-]|$)/i.test(p) &&
+      !allowed.some(a => p === a || p.startsWith(a + "/"))))];
+  return { name, reason, evidence, items: items.length ? items : [evidence || reason], decision, current, canVerify, missingTests };
 }

@@ -94,7 +94,7 @@ test("an L3 repair keeps both failing call sites and the current edited code acr
   const file = "src/new.test.js";
   await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 3, paused: false,
     paths: ["src/app.js", file], files: ["src/app.js"], test: "test" } });
-  await apply("submitRequirement", { projectId, id, title: "adjust keep and shown", implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId, id, title: "adjust keep and shown", implement: true }, { kick() {} });
   const job = claim(projectId, id), packets = [];
   let checks = 0;
   const result = await executeJob({ job, policy: permission(job), guard: start => permission(job, start),
@@ -128,7 +128,7 @@ test("a resumed developer receives the last finding of a long single-paragraph Q
   const id = randomUUID(), verdict = "已逐项核验。".repeat(100) + "最后一项还需实际点击新增入口";
   await apply("saveAutomation", { projectId, confirmed: true, automation: { level: 3, paused: false,
     paths: ["src/app.js"], files: ["src/app.js"], test: "test" } });
-  await apply("submitRequirement", { projectId, id, title: "adjust keep", implement: true }, { kick() {} });
+  await apply("submitRequirement", { workflowVersion: 3, projectId, id, title: "adjust keep", implement: true }, { kick() {} });
   const repairs = [];
   for (const resume of [false, true]) {
     if (resume) {

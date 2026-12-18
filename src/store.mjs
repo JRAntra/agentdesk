@@ -7,9 +7,11 @@ import { connect, readOnly, tx } from "./db.mjs";
 import { binding, boundProject, editProject, initialize, publish, readBridge, readDocument } from "./bridge.mjs";
 import { accountStatus, addAccount, assertAccount, listAccounts, loginAccount } from "./accounts.mjs";
 import { catalog, defaultAgents, resolveRoute, routingKey } from "./catalog.mjs";
-import { accept, readFlow, saveGovernance, snapshotGovernance, syncFlow, validateCompletion } from "./flow.mjs";
-import { attachRequirements, cancelFeature, enqueue, kick, kickFailed, policyFor, recover, removeTasks, validatePolicy } from "./queue.mjs";
-import { sweepRuns, verifyWorkspace } from "./executor.mjs";
+import { accept, readFlow, recordPreview, saveGovernance, snapshotGovernance, syncFlow, validateCompletion } from "./flow.mjs";
+import { attachRequirements, cancelFeature, enqueue, kick, kickFailed, policyFor, recover, removeTasks, validatePolicy, workflowDecision } from "./queue.mjs";
+import { sweepRuns, verifyWorkspace } from "./workspace.mjs";
+import { preferences, savePreferences } from "./contracts.mjs";
+import { cleanupPreview, deliveryKey, openPreview, probePreview } from "./preview.mjs";
 import { chatFor, clearChat, codeAccess, finishChat, kickChat, noteRequirement, recoverProgress, sendChat, setCodeAccess } from "./chat.mjs";
 import { advise, check as checkSetup, cloneRepo, inspectFolder, listRepos, runStep } from "./setup.mjs";
 
@@ -178,12 +180,24 @@ function execute(db, action, payload, dispatch) {
       return tasks.filter((t) => t.status === "todo").map(({ id, title, description, agentId, updatedAt }) => ({ id, title, description, agentId, updatedAt }));
     case "connectBridge": case "snapshot": case "addProject": break;
     case "saveGovernance": saveGovernance(db, p, payload.config); break;
+    case "saveWorkflow": savePreferences(db, p, payload); break;
+    case "workflowDecision": {
+      const f = readFlow(db, p, payload.taskId);
+      if (f?.v7?.state === "trial") dispatch.cleanup = { id: f.id, candidate: f.v7.candidate };
+      dispatch.id = workflowDecision(db, p, payload);
+      break;
+    }
     case "cancelFeature": cancelFeature(db, p, payload.taskId); break;
     case "sendChat": dispatch.chat = sendChat(db, selected, payload); break;
     case "clearChat": clearChat(db, p); break;
     case "removeTask": case "removeTasks": {
       const batch = action === "removeTasks";
-      const result = removeTasks(db, p, batch ? payload.rows : [{ id: payload.id }], tasks, link, batch);
+      const rows = batch ? payload.rows : [{ id: payload.id }];
+      if (Array.isArray(rows)) dispatch.cleanups = rows.flatMap(row => {
+        const f = typeof row?.id === "string" && readFlow(db, p, row.id);
+        return f?.v7?.candidate ? [{ id: f.id, candidate: f.v7.candidate }] : [];
+      });
+      const result = removeTasks(db, p, rows, tasks, link, batch);
       dispatch.files = result.files;
       dispatch.removed = result.ids;
       break;
@@ -246,10 +260,15 @@ function execute(db, action, payload, dispatch) {
         ...(priority !== undefined && { priority }) };
       if (req) {
         const f = readFlow(db, p, old.id);
+        if (f?.v7) {
+          validateTrial(db, p, f, payload);
+          need(dispatch.checked === f.v7.candidate.id, "验收版尚未通过就绪检查");
+          dispatch.cleanup = { id: old.id, candidate: f.v7.candidate };
+        }
         if (f?.level >= 2) {
           need(f.codeVersion && f.requiredGates?.length && f.bugs.every((b) => b.status === "VERIFIED"), "缺少验证证据或仍有阻塞项");
           validateCompletion(f, f.requiredGates, f.codeVersion);
-          if (f.level < 4) verifyWorkspace(f);
+          if (f.level < 4 || f.v7) verifyWorkspace(f);
         }
         accept(db, p, old.id);
       }
@@ -269,7 +288,7 @@ function execute(db, action, payload, dispatch) {
     tasks = collect(db, p, false, tickets);
     need(!dispatch.removed || !tasks.some(t => dispatch.removed.has(t.id) || dispatch.removed.has(t.parentId)), "移除失败，请刷新后重试");
   }
-  return { projects, project: { ...selected, agents, bridge, governance: snapshotGovernance(db, selected, !!link), automation: policyFor(db, p) },
+  return { projects, project: { ...selected, agents, bridge, workflow: preferences(db, p), governance: snapshotGovernance(db, selected, !!link), automation: policyFor(db, p) },
     tasks, chat: chatFor(db, p), codeAccess: codeAccess(db, p) };
 }
 
@@ -293,6 +312,20 @@ const direct = {
     return runStep(project, level, p.step);
   }),
 };
+function validateTrial(db, p, f, payload) {
+  const v = f?.v7, policy = policyFor(db, p);
+  need(v?.state === "trial" && f.phase === "AWAITING_ACCEPTANCE" && v.candidate?.id === payload.candidateId &&
+    v.verified === payload.candidateId && !v.pending && v.issues.every(i => i.status !== "fix") &&
+    f.gates.every(g => g.version === v.verified), "该候选版本已失效");
+  need(!policy.paused && policy.revision === v.revision && deliveryKey(preferences(db, p)) === deliveryKey(v.settings), "授权已变更，原验收入口失效");
+  boundProject(db, p);
+  validateCompletion(f, f.requiredGates, f.codeVersion);
+}
+// Both public clients use v7 even when connecting from an older tab. The
+// explicit v3 selector is reserved for local compatibility/replay callers.
+export function applyClient(action, payload = {}, hooks) {
+  return apply(action, action === "submitRequirement" ? { ...payload, workflowVersion: 7 } : payload, hooks);
+}
 export async function apply(action, payload = {}, { kick: startWorker = kick, chat = kickChat } = {}) {
   if (Object.hasOwn(direct, action)) return direct[action](payload);
   if (action === "cloneProject") {
@@ -319,6 +352,25 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
   }
   open();
   const dispatch = {};
+  if (action === "openPreview" || (action === "updateTask" && payload.status === "done")) {
+    const { projectId: project, taskId } = payload;
+    const f = typeof project === "string" && typeof taskId === "string" && tx(db => readFlow(db, project, taskId), "READ");
+    if (f?.v7 || action === "openPreview") {
+      tx(db => validateTrial(db, project, f, payload), "READ");
+      verifyWorkspace(f);
+      const c = await probePreview(f, project, action === "openPreview");
+      if (action === "openPreview") {
+        tx(db => {
+          const fresh = readFlow(db, project, taskId);
+          validateTrial(db, project, fresh, payload);
+          need(fresh.updatedAt === f.updatedAt, "验收入口已变更，请刷新");
+          recordPreview(db, project, fresh, c);
+        });
+        return openPreview(f, payload.platform);
+      }
+      dispatch.checked = c.id;
+    }
+  }
   let result;
   try {
     result = tx((db) => execute(db, action, payload, dispatch), action === "snapshot" ? "READ" : "IMMEDIATE");
@@ -328,6 +380,8 @@ export async function apply(action, payload = {}, { kick: startWorker = kick, ch
   }
   // Files staged by removeTask are deleted only now that the database has committed.
   dispatch.files?.commit();
+  for (const item of dispatch.cleanups ?? (dispatch.cleanup ? [dispatch.cleanup] : []))
+    await cleanupPreview(item.id, item.candidate).catch(() => {});
   const p = result.project?.id;
   try {
     if (dispatch.chat) chat(p, dispatch.chat);

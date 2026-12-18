@@ -41,10 +41,12 @@ function progressReply(db, p, text, at) {
   const passed = gates.filter(g => g.pass && g.name !== "implementation").map(g => gateNames[g.name] || g.name);
   const last = db.prepare("SELECT data FROM changes WHERE project=? AND task=? ORDER BY rowid DESC LIMIT 1").get(p, row.id);
   const state = f?.phase === "COMPLETED" ? "done" : row.state;
+  const workflowStatus = { question: "待补充需求", confirm: "待确认方案", trial: "待整体验收",
+    unverified: "未验证", paused: "已暂停", cancelled: "已取消", accepted: "已签收" }[f?.v7?.state];
   const detail = review ? ["卡在" + review.name + "，需要人工复核。", review.reason,
     ...review.items.map((s,i) => (i + 1) + ". " + s)].join("\n") :
     f?.reason || (!["running", "queued"].includes(state) && row.result) || (last && JSON.parse(last.data).message);
-  return { ref: row.id, text: ["「" + row.title + "」" + (status[state] || state),
+  return { ref: row.id, text: ["「" + row.title + "」" + (workflowStatus || status[state] || state),
     f && (f.calls + " 次调用 · " + f.tokens.toLocaleString("en-US") + " Token · " + f.repairs + " 轮修复"),
     passed.length && "已通过 " + passed.join("、"), clip(detail, 1600)].filter(Boolean).join("\n") };
 }

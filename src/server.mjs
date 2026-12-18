@@ -3,10 +3,10 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { apply, background } from "./store.mjs";
+import { applyClient as apply, background } from "./store.mjs";
 
 const actions = new Set(("snapshot addProject connectBridge readDocument updateProject saveAgent saveGovernance cancelFeature saveAutomation submitRequirement " +
-  "retryRequirement addTask updateTask accountStatus sendChat clearChat addAccount listAccounts setupCheck setupAdvise setupRun inspectFolder listRepos " +
+  "retryRequirement workflowDecision saveWorkflow openPreview addTask updateTask accountStatus sendChat clearChat addAccount listAccounts setupCheck setupAdvise setupRun inspectFolder listRepos " +
   "cloneProject setCodeAccess removeTask removeTasks").split(" "));
 const page = ["../dist/index.html", "text/html"], files = new Map([["/", page], ["/index.html", page], ["/app.js", ["../dist/app.js", "text/javascript"]],
   ["/app.css", ["../dist/app.css", "text/css"]], ["/web-bridge.js", ["../ui/web-bridge.js", "text/javascript"]]]);
